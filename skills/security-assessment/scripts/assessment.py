@@ -14,14 +14,16 @@ Everything written passes through redact.py. The formats are described in docs/f
 import argparse
 import hashlib
 import json
+import os
 import posixpath
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import inventory
+import known
 import redact
 import repo_profile
 import report
@@ -54,9 +56,14 @@ def prepare(repo, ignore_profile=False):
         raise ValueError(f"{repo_profile.FILE} in the assessed repo excludes all of its code. Correct it, or add "
                          "--ignore-profile to assess without it")
     profile = clean_profile(profile, listed, cleaner_for(repo))
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = output / f"{stamp}-deep-dive"
-    run_dir.mkdir(parents=True)
+    now = datetime.now(timezone.utc)
+    record = known.load(output, now.strftime("%Y-%m-%d"), cleaner_for(repo))
+    to_check, left_out = known.batches(record["findings"])
+    run_dir = make_run_dir(output, f"{now.strftime('%Y%m%dT%H%M%SZ')}-deep-dive")
+    write_json(run_dir / "known.json", {**record, "not_rechecked": [finding["id"] for finding in left_out]})
+    (run_dir / "known").mkdir()
+    for number, batch in enumerate(to_check, 1):
+        write_json(run_dir / "known" / f"known-{number}.json", {"findings": batch})
     write_json(run_dir / "inventory.json", listed)
     write_json(run_dir / "profile.json", profile)
     finders = shares.divide(listed["items"])
@@ -68,7 +75,7 @@ def prepare(repo, ignore_profile=False):
     assigned = {(finder["perspective"], item["id"]) for finder in finders for item in finder["items"]}
     checks = [(perspective, item) for item in listed["items"] for perspective in item["perspectives"]]
     matching = any(not document["problem"] for document in profile["decisions"])
-    left_out = [item for perspective, item in checks if (perspective, item["id"]) not in assigned]
+    unassigned = [item for perspective, item in checks if (perspective, item["id"]) not in assigned]
     kinds = {perspective: Counter(item["kind"] for item in listed["items"] if perspective in item["perspectives"])
              for perspective in shares.PASSES}
     gap_agents = shares.GAP_ROUNDS * (shares.MAX_GAP_FINDERS + shares.MAX_GAP_REFUTERS)
@@ -88,18 +95,34 @@ def prepare(repo, ignore_profile=False):
             "rounds": shares.GAP_ROUNDS, "max_finders": shares.MAX_GAP_FINDERS, "max_refuters": shares.MAX_GAP_REFUTERS,
             "share": shares.SHARE, "items": kinds, "rest": [counted(share) for share in rest],
         },
+        # Only numbers: what the known findings say never passes through the arguments.
+        "known": [{"id": f"known-{number}", "findings": len(batch)} for number, batch in enumerate(to_check, 1)],
         "size": {
             "inventory_items": len(listed["items"]),
             "in_test_code": sum(item["test_code"] for item in listed["items"]),
             "checks": len(checks),
-            "checks_not_assigned": len(left_out),
-            "checks_not_assigned_in_test_code": sum(item["test_code"] for item in left_out),
+            "checks_not_assigned": len(unassigned),
+            "checks_not_assigned_in_test_code": sum(item["test_code"] for item in unassigned),
             "finders": len(finders),
+            "known_findings": sum(map(len, to_check)) + len(left_out),
             # What the first round leaves out is certain to be searched afterwards.
-            "agents_at_least": len(finders) + 1 + len(rest),
-            "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + 1 + matching,
+            "agents_at_least": len(finders) + 1 + len(rest) + len(to_check),
+            "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + len(to_check) + 1 + matching,
         },
     }
+
+
+def make_run_dir(output, name):
+    """A new folder for each run, also for two in one second. An earlier record is never replaced."""
+    output.mkdir(parents=True, exist_ok=True)
+    for number in range(1, 100):
+        folder = output / (name if number == 1 else f"{name}-{number}")
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            continue
+    raise ValueError(f"{output / name} exists already")
 
 
 def finish(run_dir, result_file=None):
@@ -108,12 +131,12 @@ def finish(run_dir, result_file=None):
     listed = read_json(run_dir / "inventory.json")
     result = read_result(Path(result_file) if result_file else run_dir / "workflow-result.json", repo)
     profile = read_json(run_dir / "profile.json")
-    known = {item["id"] for item in listed["items"]}
+    record = read_json(run_dir / "known.json")
     cleaner = cleaner_for(repo)
     documents = repo_profile.decision_texts(repo, profile)
     for text in documents.values():
         cleaner.learn(text)
-    result = clean_result(result, repo, known, cleaner)
+    result = clean_result(result, repo, {item["id"] for item in listed["items"]}, cleaner, record)
     write_json(run_dir / "workflow-result.json", result)
     if result.get("version") != RESULT_VERSION:
         raise ValueError("this is not a result of this workflow version")
@@ -127,11 +150,14 @@ def finish(run_dir, result_file=None):
     lost = [{"phase": "Find", "detail": f"{finder['id']} is missing from the result"}
             for finder in assigned if "pass" in finder and finder["id"] not in ran]
     created = datetime.now(timezone.utc)
-    built, ids = build_findings(result["findings"], repo, listed["items"])
+    today = created.strftime("%Y-%m-%d")
+    source = source_for(repo, cleaner)
+    built, ids = build_findings(result["findings"], repo, listed["items"], today, source)
+    lost += add_known(built, ids, record, result["known"], source)
     # The quotes were cleaned with the result, so they are compared with the cleaned lines of the documents.
     documents = {file: "\n".join(map(cleaner.text, text.split("\n"))) for file, text in documents.items()}
-    not_accepted = accept_decisions(result["decisions"], built, ids, documents)
-    set_deadlines(built, profile["settings"]["fix_deadline_days"], created)
+    not_accepted = accept_decisions(result["decisions"] + earlier_decisions(built, record), built, ids, documents)
+    set_deadlines(built, profile["settings"]["fix_deadline_days"])
     findings = {
         "format": report.FORMAT,
         "version": report.VERSION,
@@ -205,7 +231,7 @@ def clean_profile(profile, listed, cleaner):
     }
 
 
-def clean_result(result, repo, known_items, cleaner):
+def clean_result(result, repo, known_items, cleaner, record):
     # A value found once is removed everywhere, so all of the text is looked at first.
     def learn(value):
         if isinstance(value, str):
@@ -232,8 +258,12 @@ def clean_result(result, repo, known_items, cleaner):
     learn(result)
     claims = [claim for finding in result.get("findings", []) for claim in [finding, *finding["other_reports"]]]
     # An agent may describe a secret without the code that gives it away; its file shows it.
-    for file in sorted({inside_repo(cleaner.tokens(claim["file"])) for claim in claims}):
+    places = [claim["file"] for claim in claims] + [finding["location"]["file"] for finding in record["findings"]
+                                                  if finding["status"] in known.OPEN]
+    for file in sorted({inside_repo(cleaner.tokens(place)) for place in places}):
         cleaner.learn("\n".join(source_lines(repo, file)))
+    # This run may know a value that the earlier ones did not recognise.
+    record["findings"] = clean(record["findings"])
     return {**clean(result), "repo": "."}
 
 
@@ -257,19 +287,20 @@ def source_lines(repo, file):
 # Findings
 
 
-def build_findings(reported, repo, items):
+def build_findings(reported, repo, items, today, source):
     """The findings, and the ID that each reference of the workflow got."""
     lines_of_items = {item["id"]: (item["file"], item["line"]) for item in items}
     cleaner = cleaner_for(repo)
     seen, ids = Counter(), {}
     for finding in sorted(reported, key=lambda f: (f["file"], f["line"], f["cwe"], f["title"])):
-        key = json.dumps([finding["kind"], finding["file"], *anchor(finding, repo, lines_of_items, cleaner)])
+        key = json.dumps([finding["kind"], finding["file"], *identity(finding, repo, lines_of_items, cleaner)])
         seen[key] += 1
         digest = hashlib.sha256(f"{key}{seen[key]}".encode()).hexdigest()[:10]
         ids[finding["ref"]] = f"F-{digest}"
     built = [{
         "id": ids[finding["ref"]],
         **claim_fields(finding),
+        "anchor": known.anchor(source(finding["file"]), statement_line(finding, lines_of_items), finding["quoted_code"]),
         "status": finding["status"],
         "severity": finding["severity"],
         "hardening": finding["hardening"],
@@ -279,10 +310,58 @@ def build_findings(reported, repo, items):
                           for other in finding["other_reports"]],
         "related": [ids[ref] for ref in finding["related"]],
         "asvs": [],
+        "first_seen": today,
+        "known": None,
         "fix_deadline": None,
         "accepted_decision": None,
     } for finding in reported]
     return built, ids
+
+
+def source_for(repo, cleaner):
+    """Gives the clean lines of a file with single spaces, or None when there is no such file."""
+    read = {}
+
+    def source(file):
+        if file not in read:
+            lines = cleaner.lines("\n".join(source_lines(repo, file)))
+            read[file] = [" ".join(line.split()) for line in lines] if os.path.isfile(repo / file) else None
+        return read[file]
+    return source
+
+
+def add_known(built, ids, record, answers, source):
+    """Recognises known findings, gives them their ID back, and adds those that the search did not find."""
+    earlier = record["findings"]
+    waiting = [finding for finding in earlier if finding["status"] in known.OPEN]
+    rechecks = {finding["id"]: known.recheck(finding, answers, record["not_rechecked"], source) for finding in waiting}
+    found = known.match(built, earlier, source)
+    final = known.new_ids(built, found, earlier)
+    for finding in built:
+        finding["id"] = final[finding["id"]]
+        finding["related"] = [final[other] for other in finding["related"]]
+    ids.update({ref: final[number] for ref, number in ids.items()})
+    new = list(built)
+    known.settle(built, {final[number]: finding for number, finding in found.items()}, earlier, rechecks)
+    for finding in built[len(new):]:
+        ids[finding["id"]] = finding["id"]
+        for other in new:
+            if known.maybe_same(finding, other):
+                finding["related"].append(other["id"])
+                other["related"].append(finding["id"])
+    problems = [*record["problems"]]
+    unclear = sum(result["result"] == "not-checked" for result, _ in rechecks.values())
+    if unclear:
+        problems.append(f"{unclear} of {len(waiting)} open known findings could not be rechecked")
+    return [{"phase": "Known findings", "detail": problem} for problem in problems]
+
+
+def earlier_decisions(findings, record):
+    """Decisions of known findings that this run did not find. Their quotes are looked up again like new ones."""
+    decisions = {finding["id"]: finding["accepted_decision"] for finding in record["findings"] if finding["accepted_decision"]}
+    return [{"ref": finding["id"], "document": decision["file"], "quote": decision["quote"], "reason": decision["reason"]}
+            for finding in findings if finding["known"] and not finding["known"]["found_again"]
+            for decision in [decisions.get(finding["id"])] if decision]
 
 
 def build_groups(proposed, findings, ids):
@@ -307,7 +386,7 @@ def accept_decisions(proposed, findings, ids, documents):
     """
     gaps = []
     for finding in findings:
-        if finding["status"] == "refuted":
+        if finding["status"] not in known.OPEN:
             continue
         problems = []
         for proposal in (entry for entry in proposed if ids[entry["ref"]] == finding["id"]):
@@ -330,11 +409,12 @@ def accept_decisions(proposed, findings, ids, documents):
     return gaps
 
 
-def set_deadlines(findings, days, created):
+def set_deadlines(findings, days):
+    """Counted from the day a finding was first seen, so that another assessment does not move them."""
     for finding in findings:
         level = report.level(finding)
-        if finding["status"] != "refuted" and not finding["accepted_decision"] and days.get(level) is not None:
-            finding["fix_deadline"] = (created + timedelta(days=days[level])).strftime("%Y-%m-%d")
+        if finding["status"] in known.OPEN and not finding["accepted_decision"] and days.get(level) is not None:
+            finding["fix_deadline"] = (date.fromisoformat(finding["first_seen"]) + timedelta(days=days[level])).isoformat()
 
 
 def claim_fields(claim):
@@ -346,15 +426,15 @@ def claim_fields(claim):
     return {field: claim[field] for field in CLAIM_FIELDS}
 
 
-def anchor(finding, repo, lines_of_items, cleaner):
-    """What identifies the place of a finding: the code on its line, not the number of the line.
+def statement_line(finding, lines_of_items):
+    """An agent may point at the start or the middle of a statement. The item says where it starts."""
+    file, line = lines_of_items.get(finding["item"], (None, None))
+    return line if file == finding["file"] and finding["item_is_the_place"] else finding["line"]
 
-    An agent may point at the start or the middle of a statement. The item says where it starts.
-    """
-    line = finding["line"]
-    file, item_line = lines_of_items.get(finding["item"], (None, None))
-    if file == finding["file"] and finding["item_is_the_place"]:
-        line = item_line
+
+def identity(finding, repo, lines_of_items, cleaner):
+    """What identifies the place of a finding: the code on its line, not the number of the line."""
+    line = statement_line(finding, lines_of_items)
     lines = source_lines(repo, finding["file"])
     text = " ".join(lines[line - 1].split()) if 0 < line <= len(lines) else ""
     if not re.search(r"\w", text):

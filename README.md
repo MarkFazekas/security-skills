@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive`: it lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rates the severity of the rest and groups those that one change fixes. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill runs a `deep-dive`: it lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -30,6 +30,8 @@ claude plugin install security-skills@security-skills
 
 The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. `findings.json` holds every finding complete; `report.md` is a short overview that leads to the fixes. They describe unfixed weaknesses, so check them before you commit them to a public repo. Secret values and local paths are removed from them by code, on a best effort basis.
 
+Each run writes a folder of its own, so keep the folders: the next assessment reads them, keeps the IDs of findings it recognises, and rechecks every open one. A finding is called fixed only with the code that shows it, and fix deadlines count from the day it was first seen. The agents that search never learn about earlier findings.
+
 A repo can change the neutral defaults in `.security/profile.json`: fix deadlines, sensitive data types, ASVS level, paths to leave out, and documents that record accepted risks. Every field is optional:
 
 ```json
@@ -51,10 +53,11 @@ The number of agents follows from the size of the repo and is shown before the w
 | Finders | 10, or up to 20 when a perspective has more than 150 items of application code |
 | Refuters | 1 for every 8 weaknesses, at most 8 |
 | Gap search, only when something was left unchecked | up to 3 finders and 2 refuters in each of at most 2 rounds |
+| Known-finding checkers | 1 for every 12 open findings of earlier assessments, at most 4 |
 | Rater | 1 |
 | Decision matcher | 1 when the profile names a usable decision document |
 
-So a run takes 11 to 21 agents in most repos when the finders check everything, and at most 41 in a large one. Whatever is still unchecked after that is listed.
+So a run takes 11 to 21 agents in most repos when the finders check everything, at most 41 in a large one, and up to 4 more for known findings. Whatever is still unchecked after that is listed.
 
 The agents read the plugin's reference files and the assessed repo. If either lies outside the folder you started Claude Code in, Claude Code may ask for permission to read it. Starting it with `--add-dir <folder>` avoids the question.
 
@@ -68,7 +71,7 @@ node --test tests/*.test.mjs
 
 This runs everything without a model or tokens, and needs only Node.js 20 or later and Python 3.9 or later. GitHub Actions runs it on every pull request, with Node.js 20 and Python 3.9. The tests run the real scripts and the real workflow script; `tests/harness.mjs` replaces only the agents, with scripted answers. They check the findings file and the report, not prompts or internals.
 
-A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`. `reports` answers for the first finder of resource exhaustion, `finders` for several finders by ID, those of the gap search (`injection-gap-1`) included; the mapper and the rater have default answers, and `ratesByTitle` rates and groups findings by title:
+A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`. `reports` answers for the first finder of resource exhaustion, `finders` for several finders by ID, those of the gap search (`injection-gap-1`) included; the mapper, the rater and the known-finding checker have default answers, and `ratesByTitle` rates and groups findings by title:
 
 ```js
 const run = await assess(t, {
@@ -76,6 +79,8 @@ const run = await assess(t, {
   agents: { finder: reports(quadraticRegex), refuter: rules('confirmed') },
 })
 ```
+
+`tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
 Code in `tests/samples` is deliberately vulnerable and is never run.
 

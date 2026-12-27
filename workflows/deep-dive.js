@@ -6,6 +6,7 @@ export const meta = {
     { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
     { title: 'Gaps', detail: 'at most two more rounds over what nobody checked, with their own refutation' },
+    { title: 'Known findings', detail: 'separate agents look up every open finding of earlier assessments, if any' },
     { title: 'Severity', detail: 'one agent rates all findings by fixed rules and groups those with the same cause or fix' },
     { title: 'Decisions', detail: 'compare the findings with the decisions that the owner recorded, if any' },
   ],
@@ -134,6 +135,21 @@ const RATER_ANSWER = object({
   },
 })
 
+const CHECKER_ANSWER = object({
+  results: {
+    type: 'array',
+    items: object({
+      id: text('ID of the known finding, as given'),
+      result: { type: 'string', enum: ['open', 'changed', 'fixed', 'not-checked'] },
+      reason: text('The deciding fact in the code, with file and line; for not-checked, what stood in the way'),
+      file: text('Path from the root of the repo of the code that shows the result, or empty'),
+      line: { type: 'integer', description: 'Its line, or 0' },
+      symbol: text('Function, method, class or variable that holds the line, or empty'),
+      quoted_code: text('One to ten lines copied exactly: the weak code as it is now, or for fixed the code that now prevents the weakness; secret values replaced by [redacted]'),
+    }),
+  },
+})
+
 const MATCHER_ANSWER = object({
   covered: {
     type: 'array',
@@ -148,7 +164,7 @@ const MATCHER_ANSWER = object({
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 5 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.profile) {
+if (input?.version !== 5 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.known || !input.profile) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -171,7 +187,7 @@ async function ask(name, label, phase, prompt, schema) {
 const asData = value =>
   `<data-from-assessed-repo>\n${JSON.stringify(value, null, 2).replace(/</g, '\\u003c')}\n</data-from-assessed-repo>`
 
-const EARLIER = `Leave ${input.repo}/docs/security unread: it can hold earlier assessments.`
+const EARLIER = `Leave ${input.repo}/docs/security unread, and leave it out of searches with Grep and Glob: it can hold earlier assessments.`
 
 // The profile comes from the assessed repo, so its values are data like everything else there.
 const { settings: { data_types: dataTypes }, excluded, decisions: documents } = input.profile
@@ -316,7 +332,7 @@ async function refute(added, phase, maxRefuters, name) {
     Math.floor(i * groups.length / refuters), Math.floor((i + 1) * groups.length / refuters)).flat())
   const answers = await parallel(batches.map((members, i) => async () => {
     const label = `${name}-${i + 1}`
-    const answer = await ask('refuter', label, phase, `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself.
+    const answer = await ask('refuter', label, phase, `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself. ${EARLIER}
 
 ${asData(members.map(({ ref, claim: { kind, item_is_the_place, ...claim } }) => ({ ref, ...claim })))}`, REFUTER_ANSWER)
     if (!answer) return []
@@ -459,6 +475,18 @@ for (const finding of findings) {
   finding.related = findings.filter(other => related(finding, other)).map(other => other.ref)
 }
 
+// ---------------------------------------------------------------- Known findings
+
+// The search is over, so nobody can be led by them any more. Only their checkers read them: neither
+// this script nor its arguments hold their text. "finish" recognises them among the new findings.
+if (input.known.length) phase('Known findings')
+const rechecks = (await parallel(input.known.map(({ id, findings: count }) => async () => {
+  const answer = await ask('known-finding-checker', id, 'Known findings', `Check in the code of the repo at ${input.repo} what became of ${count} findings of earlier assessments.
+
+They are in ${input.run_dir}/known/${id}.json. Read all of it, and give one result per "id". Leave the rest of ${input.repo}/docs/security unread: only the code shows what is true now.`, CHECKER_ANSWER)
+  return answer?.results ?? []
+}))).flat()
+
 // ---------------------------------------------------------------- Severity
 
 phase('Severity')
@@ -539,6 +567,7 @@ return {
   finders: searches.map(({ id, perspective, round, shares, completed, checked }) => ({ id, perspective, round, shares, completed, checked })),
   finding_count: findings.length,
   findings,
+  known: rechecks,
   groups: sameFix,
   decisions,
   gaps,

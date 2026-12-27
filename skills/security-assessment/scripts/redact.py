@@ -105,6 +105,10 @@ class Cleaner:
             text = self.repeated.sub(MARK, text)
         return text
 
+    def lines(self, text):
+        """The clean lines of a file, each with its own number: a key over several lines leaves empty ones."""
+        return self.text(TOKENS.sub(lambda match: MARK + "\n" * match[0].count("\n"), text)).split("\n")
+
     def tokens(self, text):
         """Only what cannot be anything else than a secret or a local path; for file names."""
         text = TOKENS.sub(MARK, text)

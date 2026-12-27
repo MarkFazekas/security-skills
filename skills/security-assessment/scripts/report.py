@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 FORMAT = "security-assessment/findings"
-VERSION = 2
+VERSION = 3
 LISTED = 10  # places the report names before it only counts
 
 STATUSES = {
@@ -23,7 +23,10 @@ STATUSES = {
     "likely": "Likely",
     "needs-manual-check": "Needs manual check",
     "refuted": "Refuted",
+    "fixed": "Fixed",
 }
+CLOSED = ("refuted", "fixed")
+RECHECKS = {"open": "Still open", "changed": "Changed", "not-checked": "Could not be checked", "fixed": "Fixed"}
 # An unrated finding may be a serious one, so it stands before the low ones.
 SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", None: "Not rated", "low": "Low", "info": "Info"}
 MINOR = ("low", "info")
@@ -37,7 +40,7 @@ def render(data):
         )
     ordered = sorted(data["findings"], key=lambda f: (*rank(f), f["location"]["file"], f["location"]["line"], f["id"]))
     accepted = [finding for finding in ordered if finding["accepted_decision"]]
-    listed = [finding for finding in ordered if finding["status"] != "refuted" and not finding["accepted_decision"]]
+    listed = [finding for finding in ordered if finding["status"] not in CLOSED and not finding["accepted_decision"]]
     refuted = [finding for finding in ordered if finding["status"] == "refuted" and not finding["accepted_decision"]]
     by_id = {finding["id"]: finding for finding in ordered}
     grouping = data.get("groups", [])  # files from before there were groups have none
@@ -84,6 +87,7 @@ def render(data):
         f"- Accepted by a decision in the repo: {len(accepted)}" + (" (" + ", ".join(
             f"{name} {count}" for key, name in SEVERITIES.items()
             for count in [sum(level(finding) == key for finding in accepted)] if count) + ")" if accepted else ""),
+        *known_summary(ordered),
         "",
         *profile_section(data.get("profile"), accepted),
         "",
@@ -94,7 +98,7 @@ def render(data):
         "After a fix, verify every finding of its group.",
         "",
     ]
-    notes = {**{finding["id"]: " (refuted)" for finding in refuted}, **{finding["id"]: " (accepted)" for finding in accepted}}
+    notes = {**{f["id"]: f" ({f['status']})" for f in ordered if f["status"] in CLOSED}, **{finding["id"]: " (accepted)" for finding in accepted}}
     if not listed:
         lines += ["None. This does not prove that the code is safe; see the limits below.", ""]
     elif not main:
@@ -116,6 +120,10 @@ def render(data):
         "The assessed repo records these decisions itself, and an agent matched them with the findings. "
         "Check that the quoted text covers the finding.", "",
         *([line for finding in accepted for line in accepted_lines(finding)] or ["None."]), "",
+        "## Known findings", "",
+        "Findings of earlier assessments. An agent of its own checked every open one again in the code after the search, "
+        "whose agents did not know them. Those that are still open are also in the sections above.", "",
+        *([line for finding in by_history(ordered) for line in known_lines(finding)] or ["None."]), "",
         "## Refuted findings", "", *lines_of(refuted),
     ]
     return "\n".join([*lines, *limits(data)]) + "\n"
@@ -132,6 +140,38 @@ def accepted_lines(finding):
         f"  - Decision {code(str(decision['file']) + ':' + str(decision['line']))}: \"{plain(decision['quote'])}\"",
         f"  - Why it covers this: {plain(decision['reason'])}",
     ]
+
+
+def by_history(findings):
+    """The known ones: first by the result of the recheck, then those that an earlier assessment had closed."""
+    def order(finding):
+        recheck = finding["known"]["recheck"]
+        return list(RECHECKS).index(recheck["result"]) if recheck else len(RECHECKS)
+    return sorted((finding for finding in findings if finding["known"]), key=order)
+
+
+def known_summary(findings):
+    checked = [finding["known"] for finding in findings if finding["known"] and finding["known"]["recheck"]]
+    results = Counter(entry["recheck"]["result"] for entry in checked)
+    return [f"- Open findings of earlier assessments: {len(checked)}" + (
+        ", now " + ", ".join(f"{name.lower()} {results[key]}" for key, name in RECHECKS.items())
+        + f"; the search found {sum(entry['found_again'] for entry in checked)} of them again" if checked else "")]
+
+
+def known_lines(finding):
+    history, location = finding["known"], finding["location"]
+    recheck, before = history["recheck"], history["before"]
+    head = (RECHECKS[recheck["result"]] + (", found again" if history["found_again"] else ", not found again") if recheck
+            else f"{STATUSES[before['status']]} before ({plain(before['date'])}), reported again, now {STATUSES[finding['status']]}")
+    title = finding["title"]
+    lines = [f"- {code(finding['id'])} {head}, first seen {plain(finding['first_seen'])}, "
+             f"{code(str(location['file']) + ':' + str(location['line']))}: " + plain(title[:TITLE] + "..." * (len(title) > TITLE)),
+             "  - " + (f"Recheck: {plain(recheck['reason'])}" if recheck
+                       else f"{STATUSES[before['status']]} before, because: {plain(before['reason'])}")]
+    if recheck and recheck["proof"]:
+        proof = recheck["proof"]
+        lines.append(f"  - Proof in the code, {code(str(proof['file']) + ':' + str(proof['line']))}: {code(proof['quote'])}")
+    return lines
 
 
 def profile_section(profile, accepted):
@@ -171,7 +211,7 @@ def rank(finding):
 
 def line_of(finding):
     location, title = finding["location"], finding["title"]
-    severity = "" if finding["status"] == "refuted" else SEVERITIES[level(finding)] + ", "
+    severity = "" if finding["status"] in CLOSED else SEVERITIES[level(finding)] + ", "
     deadline = f", fix by {plain(finding['fix_deadline'])}" if finding.get("fix_deadline") else ""
     return (f"- {code(finding['id'])} {severity}{STATUSES[finding['status']]}{deadline}, "
             f"{code(str(location['file']) + ':' + str(location['line']))}: "
@@ -186,6 +226,7 @@ def finding_section(finding, notes, others):
                    f"refutation {plain(refutation['result'])})"),
         ("Severity", SEVERITIES[level(finding)]),
         ("Fix deadline", plain(finding.get("fix_deadline") or "None")),
+        ("First seen", plain(finding["first_seen"]) + (" (see Known findings)" if finding["known"] else "")),
         ("Confidence", plain(finding["confidence"])),
         ("Weakness", plain(f"{finding['cwe']} ({finding['kind']})")),
         ("Location", code(f"{location['file']}:{location['line']}")),

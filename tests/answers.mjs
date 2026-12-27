@@ -63,6 +63,16 @@ export const claims = prompt => {
   return data.findings ?? data
 }
 
+/**
+ * A known-finding checker. `byTitle` maps the title of a known finding to what differs from "still
+ * open, and nothing to show for it"; null leaves the answer out.
+ */
+export const rechecks = (byTitle = {}) => ({ known }) => ({
+  results: known.filter(({ title }) => byTitle[title] !== null).map(({ id, title }) => ({
+    id, result: 'open', reason: 'The code is as before.', file: '', line: 0, symbol: '', quoted_code: '', ...byTitle[title],
+  })),
+})
+
 /** Answers of the agents that a test does not mention. */
 export const DEFAULTS = {
   mapper: {
@@ -72,4 +82,5 @@ export const DEFAULTS = {
     trust_boundaries: ['Between the internet and the web server; nothing is checked there.'],
   },
   rater: rates('medium'),
+  'known-finding-checker': rechecks(),
 }

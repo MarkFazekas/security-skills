@@ -43,6 +43,8 @@ TEST_CODE = re.compile(
     r"|examples?|samples|demos|benchmarks)/"
     r"|(?:^|/)(?:test_[^/]*|conftest)\.py\Z|[^/]_(?:test|spec)\.[a-z]+\Z|\.(?:test|spec|stories|cy)\.[cm]?[jt]sx?\Z"
 )
+# The assessments of this plugin. What they found must not reach a finder (ADR 0004).
+ASSESSMENTS = "docs/security"
 TEST_CLASS = re.compile(r"[a-z\d](?:Tests?|Spec|IT)\.(?:java|kt|kts|scala|groovy|cs|fs|vb|php|swift)\Z")
 
 # Reported as not read, except for Git's own data.
@@ -137,7 +139,8 @@ def take_inventory(repo, excluded=()):
         for folder, subfolders, names in os.walk(repo, onerror=folder_error):
             folder = Path(folder)
             for name in sorted(subfolders):
-                reason = _skip_reason(folder / name)
+                reason = ("assessments, which finders do not read"
+                          if (folder / name).relative_to(repo).as_posix() == ASSESSMENTS else _skip_reason(folder / name))
                 if name == ".git" or reason:
                     subfolders.remove(name)
                 if reason and not exclusion_of(folder / name):

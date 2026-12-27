@@ -17,7 +17,7 @@ test('a reported weakness reaches refutation, the findings file and the report',
   assert.match(refutation.prompt, /Quadratic regex on the comment text/)
 
   assert.equal(run.findings.format, 'security-assessment/findings')
-  assert.equal(run.findings.version, 2)
+  assert.equal(run.findings.version, 3)
   const [finding, ...others] = run.findings.findings
   assert.equal(others.length, 0)
   assert.match(finding.id, /^F-[0-9a-f]{10}$/)
