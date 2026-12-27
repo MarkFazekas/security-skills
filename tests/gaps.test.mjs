@@ -127,11 +127,11 @@ test('gap agents that fail lose nothing and are gaps', async t => {
 test('what the limit on finders left out is searched too, application code before test code', async t => {
   const run = await assess(t, { files: {
     'tests/test_a.py': regexes(800), 'app.py': '@app.get("/")\ndef index(): ...\n',
-  }, agents: { finder: search({ 'authorization-1': { checked: [], findings: [] }, 'authorization-2': null }) } })
+  }, agents: { finder: search({ 'authorization-2': null, 'injection-1': { checked: [], findings: [] } }) } })
   const { size } = run.args
   assert.equal(size.checks_not_assigned, 502)
-  assert.equal(labels(run, 'finder', /-gap-1/)[0], 'authorization-gap-1')
-  assert.deepEqual(labels(run, 'finder', /^resource-exhaustion-gap/).map(label => label.slice(-2)), ['1a', '1b', '2a', '2b'])
+  assert.deepEqual(labels(run, 'finder'), ['authorization-gap-1', 'injection-gap-1', 'resource-exhaustion-gap-1',
+    'resource-exhaustion-gap-2a', 'resource-exhaustion-gap-2b', 'resource-exhaustion-gap-2c'])
   assert.deepEqual(run.findings.coverage.unchecked, [])
   assert.ok(run.calls.length <= size.agents_at_most)
 })
