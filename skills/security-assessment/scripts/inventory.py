@@ -33,6 +33,9 @@ PERSPECTIVES_BY_KIND = {
     **dict.fromkeys(("database", "dynamic-code", "file", "html-sink", "http-client", "parser", "shell"), ["injection"]),
     "regex": ["resource-exhaustion"],
     **dict.fromkeys(("agent-tool", "mcp-client", "mcp-server", "model-call", "prompt-file", "retrieval"), ["ai"]),
+    # Personal data that leaves the application or its lifetime, and work that nobody watches.
+    **dict.fromkeys(("analytics", "data-job", "sensitive-log"), ["secrets"]),
+    "background-job": ["business-logic"],
     **dict.fromkeys(("ci-workflow", "dependency-manifest", "docker", "hook", "instruction-file", "mcp-config", "skill"),
                     ["supply-chain"]),
 }

@@ -18,16 +18,12 @@ An endpoint in this share is a starting point: name the rule it has to keep, the
 
 ## Operations
 
-Report what the repo shows; what lives elsewhere is an uncertainty, not a finding.
+Read [operations.md](../delivery/operations.md): events that nobody records or notices, backups and restoring, review, release and the way back.
 
-- Security events (failed logins, changes of rights, administration, payments) that are not logged, or logged without who and when
-- Nothing that alerts when jobs, webhooks or backups fail; errors that are caught and forgotten
-- Data without a backup, or a backup that nobody restores as a test; migrations that cannot be undone
-- Releases without review or tests, a deployment that one person can change alone, no way back to the last version
-- Debug modes, sample data and administration pages that reach production
+A `background-job` in this share is work that nobody watches. Ask: what happens when it runs twice, at the same time as another, halfway, or not at all? Who notices? Whose rights does it have, and who can put something into its queue?
 
 ## CWE
 
 CWE-840 business logic errors, CWE-841 workflow not enforced, CWE-837 single use not enforced, CWE-362 race condition, CWE-367 check and use at different times, CWE-20 improper input validation, CWE-636 failing open, CWE-755 exceptional conditions, CWE-778 insufficient logging, CWE-489 active debug code.
 
-Sources: OWASP ASVS 5.0, OWASP API Security Top 10 2023, CWE.
+Sources: OWASP ASVS 5.0, OWASP API Security Top 10 2023, CWE. The file above names its own.

@@ -5,7 +5,7 @@ import re
 import tokenize
 import warnings
 
-from items_text import MODEL_HOST, Matcher, rules
+from items_text import HARMLESS, MODEL_HOST, SENSITIVE, Matcher, is_data_job, rules
 
 SEGMENT = 300   # bytes that identify an item within its file
 MAX_DEPTH = 12  # parts of a dotted name that are looked at
@@ -137,7 +137,19 @@ CALLS = rules(
     ("mcp-client", "stdio_client sse_client streamablehttp_client streamable_http_client MCPServerStdio MCPServerSse "
                    "MCPServerStreamableHttp MCPServerHTTP MultiServerMCPClient MCPToolset McpToolset MCPClient", None),
     ("mcp-server", "Server", r"\Amcp\.server(?:\.\w+)*\Z"),
+    ("analytics", "init set_user set_context set_extra", r"\Asentry_sdk(?:\.\w+)*\Z"),
+    ("analytics", "identify alias set", r"(?i)(?:^|\.)(?:posthog|analytics|amplitude|mixpanel)(?:\.\w+)*(?:\(\))?\Z"),
+    ("analytics", "init configure", r"\A(?:rollbar|bugsnag)\Z"),
+    ("background-job", "add_job add_periodic_task", None),
 )
+
+# They count only when a sensitive value goes in, because a large application has thousands of them.
+TELLING_CALLS = rules(
+    ("sensitive-log", "debug info warning warn error exception critical fatal log", r"(?i)(?:^|[._])(?:log|logger|logging)(?:\(\))?\Z|\A(?:logging|structlog|loguru)\."),
+    ("sensitive-log", "print", r"\A(?:builtins)?\Z"),
+    ("analytics", "capture track page group people_set", r"(?i)(?:^|\.)(?:posthog|analytics|amplitude|mixpanel|segment)(?:\.\w+)*(?:\(\))?\Z"),
+)
+MAX_VALUES = 200  # that are looked at in the arguments of one call
 
 DECORATORS = rules(
     ("endpoint", "get post put patch delete head options trace route websocket websocket_route api_route",
@@ -146,10 +158,13 @@ DECORATORS = rules(
     ("agent-tool", "tool function_tool tool_plain call_tool list_tools read_resource get_prompt kernel_function "
                    "beta_tool beta_async_tool", None),
     ("agent-tool", "resource prompt", r"(?i)mcp|server"),
+    ("background-job", "shared_task periodic_task scheduled_job", None),
+    ("background-job", "task actor db_task db_periodic_task job", r"(?i)\A(?:celery|huey|dramatiq|django\.tasks|rq|procrastinate|arq)(?:\.\w+)*(?:\(\))?\Z|(?:^|[._])(?:celery\w*(?:\.app)?|huey|scheduler)\Z"),
 )
 
 ENDPOINT_CLASS = re.compile(r"(?:View|ViewSet|Resource|HTTPEndpoint|WebSocketEndpoint|Consumer|RequestHandler)\Z")
 TOOL_CLASS = re.compile(r"(?:^|\.)BaseTool\Z")
+JOB_CLASS = re.compile(r"(?:^|\.)(?:BaseCommand|CronJobBase)\Z")
 HOST = re.compile(MODEL_HOST)
 # Tools that the provider or the client runs, by the type in the request.
 BUILT_IN_TOOL = re.compile(r"(?:computer|bash|text_editor|code_execution|web_search|web_fetch)_\d{8}|code_interpreter|file_search"
@@ -192,12 +207,15 @@ def python_items(text, path):
         return kind, node.lineno, " ".join(code[:SEGMENT].decode("utf-8", "replace").split())
 
     names = Names(nodes)
-    calls, decorators = Matcher(CALLS, text), Matcher(DECORATORS, text)
+    calls, telling, decorators = Matcher(CALLS, text), Matcher(TELLING_CALLS, text), Matcher(DECORATORS, text)
     for node in nodes:
         kinds = set()
         if isinstance(node, ast.Call):
             name, receivers = names.resolve(node.func)
             kinds |= calls.kinds(name, receivers)
+            told = telling.kinds(name, receivers)
+            if told and _passes_on_sensitive(node):
+                kinds |= told
             if any(k.arg in ("pattern", "regex") and _can_be_text(k.value)
                    or k.arg and k.arg.endswith(("__regex", "__iregex")) for k in node.keywords):
                 kinds.add("regex")
@@ -214,6 +232,8 @@ def python_items(text, path):
                     yield item(kind, decorator)
             if [a.arg for a in node.args.args] == ["event", "context"]:
                 yield item("endpoint", node)
+            if is_data_job(node.name):
+                yield item("data-job", node)
         elif isinstance(node, ast.ClassDef):
             for base in node.bases:
                 name = names.resolve(base)[0]
@@ -221,6 +241,8 @@ def python_items(text, path):
                     kinds.add("endpoint")
                 if TOOL_CLASS.search(name):
                     kinds.add("agent-tool")
+                if JOB_CLASS.search(name):
+                    kinds.add("background-job")
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(REGEX_NAME.search(_last_name(target)) for target in targets) and _is_text(node.value):
@@ -318,6 +340,30 @@ def _dotted(node):
             parts.append("?")
             break
     return ".".join(reversed(parts))
+
+
+def _passes_on_sensitive(call):
+    """Whether an argument holds data about a person or a secret, by the names of the values in it."""
+    waiting = [*call.args, *(k.value for k in call.keywords)]
+    for _ in range(MAX_VALUES):
+        if not waiting:
+            break
+        node = waiting.pop()
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            if SENSITIVE.search(_dotted(node)):
+                return True
+        elif isinstance(node, ast.Call):
+            if _last_name(node.func) not in HARMLESS:
+                # A method gives something about what it is called on.
+                waiting += [*([node.func.value] if isinstance(node.func, ast.Attribute) else []), *node.args, *(k.value for k in node.keywords)]
+        elif isinstance(node, ast.Subscript):
+            key = getattr(node.slice, "value", None)
+            if isinstance(key, str) and SENSITIVE.search(key):
+                return True
+            waiting.append(node.value)
+        elif isinstance(node, (ast.JoinedStr, ast.FormattedValue, ast.BinOp, ast.BoolOp, ast.IfExp, ast.Dict, ast.List, ast.Tuple, ast.Starred, ast.Await)):
+            waiting += [child for child in ast.iter_child_nodes(node) if isinstance(child, ast.expr)]
+    return False
 
 
 def _last_name(target):

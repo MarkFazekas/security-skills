@@ -75,7 +75,7 @@ const KINDS = {
 const KIND_BY_CWE = new Map(Object.entries(KINDS).flatMap(([kind, cwes]) => cwes.map(cwe => [cwe, kind])))
 
 // Items that stand for a whole request handler or file. Two weaknesses there are often distinct.
-const WIDE_ITEM = /^(?:prompt-file|endpoint|ci-workflow|dependency-manifest|docker|hook|instruction-file|mcp-config|skill)-/
+const WIDE_ITEM = /^(?:prompt-file|endpoint|background-job|data-job|ci-workflow|dependency-manifest|docker|hook|instruction-file|mcp-config|skill)-/
 
 const text = description => ({ type: 'string', description })
 const object = properties => ({

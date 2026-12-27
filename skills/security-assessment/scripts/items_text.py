@@ -14,6 +14,15 @@ MODEL_HOST = (r"api\.openai\.com|\.openai\.azure\.com|api\.anthropic\.com|genera
               r"|bedrock-runtime|openrouter\.ai/api|api\.(?:mistral|groq|cohere|deepseek|together|x|perplexity|fireworks)\.(?:ai|com|xyz)|api-inference\.huggingface\.co|:11434/(?:api|v1)|/v1/(?:chat/completions|messages|embeddings)\b")
 
 
+# The last part of a value that probably holds data about a person, or a secret. "user" is a whole record; "user.id" is not one.
+SENSITIVE = re.compile(r"(?i)(?:^|[._])(?:(?:current_?|auth_?)?user|customer|patient|person|member|employee|profile|recipient|username|full_?name"
+                       r"|(?:user_?|customer_?)?e_?mail(?:_?address)?|phone(?:_?number)?|address|birth_?(?:day|date)|ssn|iban"
+                       r"|passw(?:or)?d|secret|(?:access_?|refresh_?|id_?|auth_?)?token|api_?key|authorization|cookies?|headers|body|payload|form_?data"
+                       r"|prompt|messages)\Z")
+# These calls keep the value itself back.
+HARMLESS = {"len", "type", "bool", "hash", "mask", "redact", "count", "sizeof", "typeof"}
+
+
 def rules(*rows):
     """Indexes (kind, names, receiver, mention) by the last part of the called name.
 
@@ -158,12 +167,20 @@ JAVASCRIPT_CALLS = rules(
     ("mcp-client", "StdioClientTransport SSEClientTransport StreamableHTTPClientTransport createMCPClient experimental_createMCPClient "
                    "MultiServerMCPClient MCPClient MCPServerStdio MCPServerSSE MCPServerStreamableHttp", None),
     ("mcp-server", "Server", "", r"modelcontextprotocol"),
+    ("analytics", "init identify setUser setUserId setUserProperties addUserProperties setContext setExtra boot alias",
+     r"(?i)(?:^|\.)(?:sentry|posthog|mixpanel|analytics|amplitude|heap|rudderanalytics|logrocket|fullstory|fs|intercom|datadogrum|bugsnag|rollbar|clarity|hj)\Z"),
+    ("background-job", "schedule", r"(?i)(?:^|\.)cron\Z"),
+    ("background-job", "CronJob", None, r"""['"]cron['"]"""),
+    ("background-job", "Worker", "", r"bullmq|temporalio"),
+    ("background-job", "process", r"(?i)queue\Z"),
+    ("background-job", "createFunction", r"(?i)inngest\Z"),
 )
 
 JAVASCRIPT_DECORATORS = rules(
     ("endpoint", "Controller Get Post Put Patch Delete All Head Options Sse MessagePattern EventPattern "
                  "SubscribeMessage WebSocketGateway Resolver Mutation Subscription", ""),
     ("agent-tool", "Tool", ""),
+    ("background-job", "Cron Interval Processor Process OnQueueEvent", ""),
 )
 
 HTML_PATTERNS = [
@@ -188,6 +205,24 @@ JAVASCRIPT_PATTERNS = [
 USE_SERVER = re.compile(r"""["']use server["']""")
 EXPORTED_FUNCTION = re.compile(r"\bexport\s{1,8}(?:default\s{1,8})?async\s{1,8}function\b|\bexport\s{1,8}const\s{1,8}[\w$]{1,60}\s{0,8}=\s{0,8}async\b")
 DEFAULT_EXPORT = re.compile(r"\bexport\s{1,8}default\b|\bmodule\.exports\s{0,8}=")
+
+# Calls that write a log, or tell another company about a user. They count only when a sensitive value goes in, because
+# a large application has thousands of them.
+LOGS = re.compile(r"(?i)(?<![\w$])(?:console|[\w$]{0,40}log(?:ger|ging)?|slog)\s{0,8}(?:\?\.|\.|->|::)\s{0,8}"
+                  r"(?:log|trace|debug|info|information|notice|warn|warning|error|fatal|critical|log(?:debug|information|warning|error|critical))(?:f|w|ln)?\(")
+EVENTS = re.compile(r"(?i)(?<![\w$.])(?:window\.)?(?:posthog|mixpanel|analytics|amplitude|heap|rudderanalytics|segment|logrocket|fullstory|intercom)"
+                    r"(?:\.people)?\.(?:capture|track|page|group|log_?event|set|set_once|send)\(|(?<![\w$.])(?:gtag|fbq|logEvent)\(")
+MAX_LOOKED_AT = 3_000  # such calls in one file
+ARGUMENTS = 300  # characters after such a call that are looked at
+QUOTED = re.compile(r"\"(?:[^\"\\\n]|\\.){0,300}\"|'(?:[^'\\\n]|\\.){0,300}'")
+TEMPLATE_TEXT = re.compile(r"`[^`$]{0,300}`|(?<=[`}])[^`${}]{0,300}(?=\$\{|`)")
+VALUE = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60}(?:(?:\?\.|\.|->)[A-Za-z_$][\w$]{0,60}){0,8})(\s{0,4}\()?")
+PERSON_VERB, PERSON = r"(?:delete|erase|purge|anonymi[sz]e|pseudonymi[sz]e|forget|export)", r"(?:users?|accounts?|customers?|members?|patients?|employees?|profiles?|personal|inactive|expired|old|gdpr)"
+SEPARATED_JOB = re.compile(rf"(?i)(?:^|_){PERSON_VERB}(?:_[a-z0-9]{{1,30}}){{0,3}}_{PERSON}(?:_|\Z)|(?:^|_)(?:gdpr|retention)(?:_|\Z)")
+JOINED_JOB = re.compile(rf"(?:\b|_|(?<=[a-z]))(?i:{PERSON_VERB})(?:[A-Z][a-z0-9]{{1,30}}){{0,3}}?(?:Users?|Accounts?|Customers?|Members?|Patients?|Employees?|Profiles?|Personal|Inactive|Expired|Old|Gdpr)(?![a-z])")
+FUNCTION = re.compile(r"\b(?:function|func|def|fun|void|Task)\s{1,8}([\w$]{4,80})\s{0,8}[(<]"
+                      r"|\b(?:const|let)\s{1,8}([\w$]{4,80})\s{0,8}=\s{0,8}(?:async\b|\(|function\b)"
+                      r"|^[ \t]{1,16}(?:(?:public|private|protected|static|async)\s{1,4}){0,3}([\w$]{4,80})\([^()\n]{0,200}\)[^;\n]{0,80}\{[ \t]*$", re.MULTILINE)
 
 GENERAL_CALLS = rules(
     ("regex", "compile", r"(?i)(?:^|\.)(?:re|regex|regexp|pattern)\Z"),
@@ -281,6 +316,7 @@ def javascript_items(text, path):
     yield from _call_items(text, JAVASCRIPT_CALLS, JAVASCRIPT_DECORATORS)
     yield from _pattern_items(text, JAVASCRIPT_PATTERNS)
     yield from _regex_literals(text)
+    yield from _personal_data(text)
     if USE_SERVER.search(text):
         yield from _pattern_items(text, [("endpoint", USE_SERVER), ("endpoint", EXPORTED_FUNCTION)])
     if "/pages/api/" in f"/{path}":
@@ -295,6 +331,7 @@ def markup_items(text, path):
 def general_items(text, path):
     yield from _call_items(text, GENERAL_CALLS, {})
     yield from _pattern_items(text, GENERAL_PATTERNS)
+    yield from _personal_data(text)
 
 
 def shell_script_items(text, path):
@@ -335,6 +372,38 @@ def _pattern_items(text, patterns):
     for kind, pattern in patterns:
         for match in pattern.finditer(text):
             yield kind, match.start(), _segment(text, match.start())
+
+
+def _personal_data(text):
+    for kind, calls in (("sensitive-log", LOGS), ("analytics", EVENTS)):
+        for number, match in enumerate(calls.finditer(text)):
+            # No ordinary file has that many. The rest is listed unseen, so that it cannot cost time or go unnoticed.
+            if number >= MAX_LOOKED_AT or _passes_on_sensitive(text[match.end():match.end() + ARGUMENTS]):
+                yield kind, match.start(), _segment(text, match.start())
+    for match in FUNCTION.finditer(text):
+        name = match[1] or match[2] or match[3]
+        if is_data_job(name):
+            start = match.start(match.lastindex)
+            yield "data-job", start, _segment(text, start)
+
+
+def is_data_job(name):
+    """Whether a function deletes, hides or hands out the data of people, by its name."""
+    return bool(SEPARATED_JOB.search(name) or JOINED_JOB.search(name))
+
+
+def _passes_on_sensitive(arguments):
+    arguments = re.split(r"\);|\)\s{0,8}(?:\n|\Z)", arguments, maxsplit=1)[0]
+    arguments = TEMPLATE_TEXT.sub(" ", QUOTED.sub(" ", arguments))
+    for value in VALUE.finditer(arguments):
+        parts = re.split(r"\?\.|\.|->", value[1])
+        if value[2]:
+            # A method gives something about what it is called on. Only for a getter is that known.
+            getter = re.match(r"get([A-Z]\w*)", parts[-1])
+            parts[-1:] = [getter[1]] if getter and len(parts) > 1 else []
+        if parts and SENSITIVE.search(".".join(parts)):
+            return True
+    return False
 
 
 def _regex_literals(text):

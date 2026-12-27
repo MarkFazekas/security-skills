@@ -204,6 +204,59 @@ const server = new McpServer({ name: 'files' }) // «mcp-server»
 server.registerTool('read', {}, async () => {}) // «agent-tool»
 ` })
 
+listsWhatIsMarked('Python: personal data and jobs', { 'shop/tasks.py': `
+import logging, posthog, sentry_sdk
+from celery import Celery, shared_task
+from django.core.management.base import BaseCommand
+logger = logging.getLogger(__name__)
+app = Celery()
+sentry_sdk.init(dsn=DSN, send_default_pii=True)  # «analytics»
+@app.task  # «background-job»
+def charge(user, request):
+    logger.info("User %s paid", user.email)  # «sensitive-log»
+    logger.info(f"got {request.headers}")  # «sensitive-log»
+    logger.info("Password reset for user %s, %d tokens", user.id, len(tokens))
+    print("new", user.model_dump())  # «sensitive-log»
+    math.log(user)
+    posthog.capture("paid", {"email": user.email})  # «analytics»
+    posthog.capture("paid", {"plan": plan})
+@shared_task(bind=True)  # «background-job»
+def purge_inactive_users(self): ...  # «data-job»
+def export_customer(pk): ...  # «data-job»
+def delete_cache(key): ...
+class Command(BaseCommand): ...  # «background-job»
+`, 'shop/mail.py': `
+from ..celeryconf import app
+@app.task(retry=3)  # «background-job»
+def send(pk): ...
+` })
+
+listsWhatIsMarked('TypeScript: personal data and jobs', { 'account.ts': `
+import { Worker } from 'bullmq'
+import cron from 'node-cron'
+export async function deleteAccount(id: string) { // «data-job»
+  console.log('Password reset for user', user.id, tokens.length)
+  console.log('signed in', user) // «sensitive-log»
+  logger.error(\`failed for \${user.email}\`) // «sensitive-log»
+  logger.info({ headers: req.headers }, 'request') // «sensitive-log»
+  posthog.identify(user.id) // «analytics»
+  analytics.track('Paid', { email }) // «analytics»
+  analytics.track('Paid', { plan })
+}
+const exportUsers = async () => {} // «data-job»
+new Worker('mail', send) // «background-job»
+cron.schedule('0 3 * * *', clean) // «background-job»
+`, 'thread.ts': `
+new Worker('./render.js')
+`, 'Orders.java': `
+class Orders {
+  void pay(User user) {
+    logger.info("paid by {}", user.getEmail()); // «sensitive-log»
+    logger.info("user paid");
+  }
+}
+` })
+
 listsWhatIsMarked('other languages, with general patterns', { 'Report.java': `
 class Report {
   @GetMapping("/report") // «endpoint»

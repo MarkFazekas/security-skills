@@ -23,6 +23,7 @@ For every weakness:
 
 - Report it even when you are unsure, and say so in `confidence` and `uncertainty`. A separate agent tries to refute it later.
 - Report one finding per cause. Several effects of one cause that the same change removes belong in one `scenario`. Two weaknesses at the same place that need two fixes are two findings.
+- When a finding depends on something the repo cannot show, such as the rules of a branch, the reviewers of an environment or a cloud setting, report it at the line that depends on it, and give the exact command or place to look it up in `uncertainty`, starting with "Check:".
 - Put your effort into your own perspective; other finders cover the rest. When you come across a weakness outside it, still report it, without searching further there.
 - Keep each text to one to three short sentences that add something new.
 - Make it stand on its own. The reader is usually an AI agent that fixes it without seeing your search: exact file (from the root of the repo), line and symbol, code copied exactly, the cause, and a fix that names what to change.

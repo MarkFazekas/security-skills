@@ -43,7 +43,9 @@ Take the worst effect that the code supports, not the worst that can be imagined
 | Limited | User | low | low |
 | Limited | Insider | info | info |
 
-- **info** also fits an observation without a way to abuse it, such as a missing document or a practice that would help.
+- **info** also fits an observation without a way to abuse it, such as a practice that would help.
+- A missing document, policy, alert or restore test is **low** at most by itself. When it hides or prolongs the harm of another finding, that finding carries the level.
+- A finding that depends on a setting outside the repo, such as rules for a branch, gets the level that fits when the setting is missing. That nobody has looked yet belongs in its status.
 - A weakness that needs another finding of this list to be reached gets the level of its own reach and conditions. Name the other finding in the reason, and what the two allow together.
 - Test and sample code: rate the damage it can do where it runs, such as in CI. If it runs nowhere, the level is info.
 - Data about health, biometrics, children, payment or location, credentials, and the types your task lists as sensitive, count one step higher in damage.

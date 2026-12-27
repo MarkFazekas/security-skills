@@ -105,7 +105,7 @@ test('a weakness leads a group, and hardening advice stands under it', async t =
     ratesByTitle({ Advice: 'medium', Weakness: 'low' }, { hardening: ['Advice'], groups: [['Advice', 'Weakness']] }),
     rules('needs-manual-check'))
   assert.match(section(result.report, 'Low and info findings'),
-    /^- `F-\w+` Low, .*: Weakness\n  - `F-\w+` Medium, .*: Advice$/m)
+    /^- `F-\w+` Low, .*: Weakness\n  - Not certain: .*\n  - `F-\w+` Medium, .*: Advice\n    - Not certain: .*$/m)
   assert.match(section(result.report, 'Hardening advice'), /None/)
 })
 

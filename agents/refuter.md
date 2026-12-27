@@ -16,7 +16,7 @@ Give one verdict for every finding, each on its own merits:
 - `refuted`: you can point to the fact in the code that defeats it.
 - `confirmed`: you followed the whole path from input to effect in the code, and it holds.
 - `likely`: it holds as far as the code shows, with a step you could not see.
-- `needs-manual-check`: the answer depends on something outside the repo, such as configuration or a running system.
+- `needs-manual-check`: the answer depends on something outside the repo, such as a setting of the platform or a running system. That the repo does not show the setting refutes nothing. Name in `reason` what has to be looked up.
 
 A finding about a vulnerable dependency has two parts. That the version is affected rests on what a scanner reported, which your task tells you where to find; without such a report it is at most `needs-manual-check`. That the application is affected rests on the code: look for the call that reaches the vulnerable part, and refute the finding when nothing does.
 

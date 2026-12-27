@@ -134,19 +134,15 @@ test('a pull request is read from its commits, and nothing of it reaches the wor
   assert.doesNotMatch(calls()[0].args.join(' '), /title|body|comments/)
   assert.deepEqual(readdirSync(repo).sort(), ['.git', 'CLAUDE.md', 'app.py'])
   assert.equal(git(repo, 'for-each-ref'), refs)
-})
 
-test('a pull request works without gh, and one of another repo is refused', async t => {
-  const { repo, head } = withPullRequest(t)
+  // It works without gh, too.
   const scope = await review(repo, ['--pr', '#7'])
   assert.equal(scope.target.head, head)
   assert.match(scope.notes.join(), /gh.*main/)
   await assert.rejects(review(repo, ['--pr', 'https://github.com/other/shop/pull/7']), /no remote.*other\/shop/)
   await assert.rejects(review(repo, ['--pr', '8']), /pull request 8/)
-})
 
-test('when the pull request is checked out and unchanged, its files can be read in the folder', async t => {
-  const { repo } = withPullRequest(t)
+  // When it is checked out and unchanged, its files can be read in the folder.
   git(repo, 'fetch', '-q', 'origin', 'refs/pull/7/head:pr')
   git(repo, 'switch', '-q', 'pr')
   assert.equal((await review(repo, ['--pr', '7'])).read_from, 'folder')

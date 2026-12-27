@@ -211,7 +211,7 @@ The report names up to ten places for each kind of unchecked item. When there ar
 ### What the report shows
 
 - **In full**: lead findings, and findings that stand alone, unless they are advice, low or info. Each has the same fields in the same order; `scenario`, `evidence.text`, `refutation.reason`, `severity.reason` and `other_reports` are only in the findings file.
-- **As a line** with ID, severity, status and place: the other findings of a group, under their lead; hardening advice; low and info findings; refuted findings; accepted findings, with the quoted decision and its file and line; every known finding with the result of its recheck. For one that is still open that is all, because it is described above; for the others the reason follows, and the proof of a fix.
+- **As a line** with ID, severity, status and place, and with `uncertainty` when it needs a manual check, because that says where to look: the other findings of a group, under their lead; hardening advice; low and info findings; refuted findings; accepted findings, with the quoted decision and its file and line; every known finding with the result of its recheck. For one that is still open that is all, because it is described above; for the others the reason follows, and the proof of a fix.
 - **From the profile**: every changed setting, every excluded path with its number of files, and every decision document.
 
 The order is by severity, then status. Unrated findings come after the medium ones and are shown in full. The report refuses a file whose `groups` would hide a finding.
@@ -325,16 +325,17 @@ An item is `{ "id", "kind", "file", "line", "perspectives", "test_code" }`. Its 
 | `authorization` | `endpoint` |
 | `injection` | `endpoint`, `database`, `dynamic-code` (eval, templates from strings, computed imports), `file`, `html-sink`, `http-client` (outbound calls), `parser` (and deserializers), `shell` |
 | `resource-exhaustion` | `endpoint`, `regex` |
-| `secrets` | None yet; its finder searches without a list |
+| `secrets` | `sensitive-log` (a log call that gets a value named like personal data or a secret, such as `user`, `user.email` or `headers`), `analytics` (setting up or identifying a user in a service for analytics or error tracking, and events that carry such a value), `data-job` (a function that by its name deletes, anonymises or exports people's data). Secrets and cryptography are searched without a list |
 | `ai` | `agent-tool`, `mcp-client`, `mcp-server`, `model-call` (also agents, and calls to the address of a provider), `prompt-file` (a whole file with text for a model), `retrieval` (vector stores and memory) |
 | `supply-chain` | `ci-workflow`, `dependency-manifest`, `docker`, `hook`, `instruction-file`, `mcp-config`, `skill` |
-| `business-logic` | `endpoint` |
+| `business-logic` | `endpoint`, `background-job` (tasks of a queue, scheduled jobs, management commands) |
 
 The kinds of `supply-chain`, and `prompt-file`, stand for a whole file and have line 1. A line can hold several items, also of one kind.
 
 What to know when reading it:
 
 - Python is read through its syntax tree. A file that the running Python version cannot parse is in `not_read` and is searched with the general patterns instead.
+- `sensitive-log`, `analytics` and `data-job` go by names, so a value or function with another name is missing. Calls without such a value are left out, because a large application has thousands of them.
 - JavaScript, TypeScript, templates and other languages are searched with patterns. Code in comments and strings is listed too, because leaving it out could hide real code.
 - Left out, and named in `not_read`: `docs/security`, third-party code, build output, minified JavaScript, symbolic links, files over 1 MB, items after the first 2,000 of a file, and files that take more than 10 seconds. After 300 seconds in total, the remaining files are named there as well. Git's own `.git` folder is left out without mention.
 - Only the excluded paths of the organization profile change what is listed; ignore files and comments have no effect.

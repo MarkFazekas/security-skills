@@ -35,6 +35,7 @@ TITLE = 200  # characters of a title in a line
 PART_OF_A_SKILL = "when the skill leads the model to it"  # as assistant_files.py writes it
 SHOWN_STARTS = 40  # entries of one kind in a toolchain check
 SHORT_TITLE = 80  # where the finding is described above
+SHOWN_QUESTION = 400  # characters of what is not certain about a finding in a line
 SHOWN_OUTPUT = 1_000  # characters of the output of a probe
 
 
@@ -64,11 +65,12 @@ def render(data):
     def lines_of(findings):
         lines = []
         for finding in findings:
-            lines += [line_of(finding), *others_of(finding)]
+            lines += [line_of(finding), *open_question(finding), *others_of(finding)]
         return [*(lines or ["None."]), ""]
 
     def others_of(finding):
-        return ["  " + line_of(by_id[other]) for other in groups.get(finding["id"], {"others": []})["others"]]
+        others = [by_id[other] for other in groups.get(finding["id"], {"others": []})["others"]]
+        return ["  " + line for other in others for line in (line_of(other), *open_question(other))]
 
     by_status = Counter(finding["status"] for finding in data["findings"])
     by_level = Counter(level(finding) for finding in listed)
@@ -362,6 +364,13 @@ def line_of(finding):
             f"{code(str(location['file']) + ':' + str(location['line']))}: "
             + plain(title[:TITLE] + "..." * (len(title) > TITLE))
             + (f" ({advisories_of(finding)})" if finding.get("advisories") else ""))
+
+
+def open_question(finding):
+    """What somebody has to look up. A finding with only a line in the report would not say it otherwise."""
+    if finding["status"] != "needs-manual-check" or not finding["uncertainty"]:
+        return []
+    return [f"  - Not certain: {plain(finding['uncertainty'][:SHOWN_QUESTION] + '...' * (len(finding['uncertainty']) > SHOWN_QUESTION))}"]
 
 
 def finding_section(finding, notes, others):

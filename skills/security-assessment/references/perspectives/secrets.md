@@ -2,7 +2,9 @@
 
 Something that has to stay private can be read, guessed or forged, or is kept without need.
 
-Nothing in the inventory points here, so search for it: names such as `secret`, `token`, `password`, `key`; imports of cryptography and JWT libraries; random number functions; logging calls; models with personal fields; configuration, environment and seed files.
+The inventory lists some places by name: calls that log a sensitive value (`sensitive-log`), services that receive data about users (`analytics`), and functions that delete, hide or export people's data (`data-job`). A value under another name is not in it.
+
+Nothing in the inventory points to secrets and cryptography, so search for them: names such as `secret`, `token`, `password`, `key`; imports of cryptography and JWT libraries; random number functions; models with personal fields; configuration, environment and seed files.
 
 ## Secrets
 
@@ -25,16 +27,10 @@ MD5 or SHA-1 for a cache key or checksum without an attacker is not a weakness.
 
 ## Personal data
 
-For each kind of personal data: why is it collected, where does it go, who can read it, when is it deleted?
-
-- More fields in an answer, export, event or log than the receiver needs
-- Data that leaves for analytics, error tracking, e-mail or a model provider without need or notice
-- No way to delete or export; deletion that leaves copies in caches, search indexes, logs or backups
-- Separate data sets that can be linked to one person, and identifiers that reveal who someone is
-- Sensitive data stored in the browser or cached by a shared cache
+Read [privacy.md](../privacy.md) when the application holds data about people: users, customers, employees, or people in texts and files.
 
 ## CWE
 
-CWE-798 hard-coded credentials, CWE-321 hard-coded key, CWE-522 weakly protected credentials, CWE-532 secrets in logs, CWE-916 weak password hash, CWE-338 weak random numbers, CWE-327 broken algorithm, CWE-329 predictable IV, CWE-347 signature not verified, CWE-295 certificate validation, CWE-319 cleartext transmission, CWE-312 cleartext storage, CWE-200 exposure of sensitive data, CWE-359 exposure of personal data.
+CWE-798 hard-coded credentials, CWE-321 hard-coded key, CWE-522 weakly protected credentials, CWE-532 secrets in logs, CWE-916 weak password hash, CWE-338 weak random numbers, CWE-327 broken algorithm, CWE-329 predictable IV, CWE-347 signature not verified, CWE-295 certificate validation, CWE-319 cleartext transmission, CWE-312 cleartext storage, CWE-200 exposure of sensitive data.
 
-Sources: OWASP ASVS 5.0, LINDDUN, CWE.
+Sources: OWASP ASVS 5.0, CWE. The file above names its own.
