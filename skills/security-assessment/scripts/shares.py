@@ -28,13 +28,14 @@ MAX_GAP_REFUTERS = 2
 def divide(items):
     """Returns the finders as { id, perspective, pass, items }.
 
-    Test and sample code never adds a finder. It fills the room that application code
-    leaves, at the end of each share.
+    Leads of scanners and test and sample code never add a finder. They fill the room that
+    application code leaves, leads first, at the end of each share.
     """
     work = {}
     for perspective in PASSES:
         own = [item for item in items if perspective in item["perspectives"]]
-        work[perspective] = ([i for i in own if not i["test_code"]], [i for i in own if i["test_code"]])
+        work[perspective] = ([i for i in own if not i["test_code"] and "lead" not in i],
+                             [i for i in own if not i["test_code"] and "lead" in i], [i for i in own if i["test_code"]])
 
     parts = {(number, perspective): 1
              for number in (1, 2) for perspective, passes in PASSES.items() if number <= passes}
@@ -51,16 +52,17 @@ def divide(items):
 
     finders = []
     for (number, perspective), count in parts.items():
-        application, tests = work[perspective]
+        application, leads, tests = work[perspective]
         if number == 2:
             # The other way round: another order, and another part when the limit cuts.
-            application, tests = application[::-1], tests[::-1]
+            application, leads, tests = application[::-1], leads[::-1], tests[::-1]
+        others = leads + tests
         application = application[:count * SHARE]
         start = 0
         for part in range(count):
             share = application[part * len(application) // count:(part + 1) * len(application) // count]
             room = SHARE - len(share)
-            share = share + tests[start:start + room]
+            share = share + others[start:start + room]
             start += room
             finders.append({
                 "id": f"{perspective}-{number}" + (chr(ord("a") + part) if count > 1 else ""),

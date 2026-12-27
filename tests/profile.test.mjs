@@ -65,7 +65,7 @@ test('an invalid profile stops the assessment with a clear message, unless it is
   }
   for (const [name, [text, message]] of Object.entries(cases)) {
     const repo = makeRepo(t, { files: { ...app, [PROFILE]: text } })
-    await assert.rejects(quickScript('assessment.py', ['prepare', repo]), error => {
+    await assert.rejects(quickScript('assessment.py', ['prepare', repo, '--approved-agents', '99']), error => {
       assert.match(error.message, message, name)
       assert.match(error.message, /profile\.json.*--ignore-profile/s, name)
       assert.doesNotMatch(error.message, /Traceback/, name)
@@ -81,7 +81,7 @@ test('an invalid profile stops the assessment with a clear message, unless it is
 test('the example in the format documentation is a valid profile', t => {
   const [, example] = readFileSync(join(ROOT, 'docs/formats.md'), 'utf8').match(/```json profile\n([\s\S]*?)```/)
   const repo = makeRepo(t, { files: { ...app, [PROFILE]: example } })
-  assert.equal(JSON.parse(script('assessment.py', ['prepare', repo])).profile.source, 'repo')
+  assert.equal(JSON.parse(script('assessment.py', ['prepare', repo, '--approved-agents', '99'])).profile.source, 'repo')
 })
 
 test('a profile that is a symbolic link is refused', t => {
@@ -91,7 +91,7 @@ test('a profile that is a symbolic link is refused', t => {
   symlinkSync(join(outside, 'profile.json'), join(file, PROFILE))
   const folder = makeRepo(t, { files: app })
   symlinkSync(outside, join(folder, '.security'))
-  for (const repo of [file, folder]) assert.throws(() => script('assessment.py', ['prepare', repo]), /symbolic link/)
+  for (const repo of [file, folder]) assert.throws(() => script('assessment.py', ['prepare', repo, '--approved-agents', '99']), /symbolic link/)
 })
 
 test('excluded paths are not searched, and the report lists each with what it hides', async t => {
@@ -179,7 +179,7 @@ test('decision documents that cannot be used are named and accept nothing', asyn
   const files = { 'large.md': 'x'.repeat(300_000), 'binary.md': Buffer.from([0xff, 0xfe, 0x00]) }
   const repo = makeRepo(t, { files: { ...app, 'docs/a.md': '', ...files, [PROFILE]: JSON.stringify({ version: 1, decisions }) } })
   symlinkSync(join(outside, 'decision.md'), join(repo, 'link.md'))
-  const args = JSON.parse(script('assessment.py', ['prepare', repo]))
+  const args = JSON.parse(script('assessment.py', ['prepare', repo, '--approved-agents', '99']))
   assert.deepEqual(args.profile.decisions.map(d => d.file), decisions)
   assert.ok(args.profile.decisions.every(d => d.problem))
   assert.match(args.profile.decisions[2].problem, /symbolic link/)

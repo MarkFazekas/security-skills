@@ -164,8 +164,12 @@ const MATCHER_ANSWER = object({
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 5 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.known || !input.profile) {
+if (input?.version !== 6 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.known || !input.profile) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
+}
+
+if (!(input.approved_agents >= input.size?.agents_at_most)) {
+  throw new Error('nobody approved the number of agents of this deep-dive. Start it with /security-assessment.')
 }
 
 const gaps = []
@@ -188,6 +192,11 @@ const asData = value =>
   `<data-from-assessed-repo>\n${JSON.stringify(value, null, 2).replace(/</g, '\\u003c')}\n</data-from-assessed-repo>`
 
 const EARLIER = `Leave ${input.repo}/docs/security unread, and leave it out of searches with Grep and Glob: it can hold earlier assessments.`
+
+// Only a scanner looks vulnerable versions up, so a refuter has to know what it reported.
+const LOOKED_UP = input.leads
+  ? ` The only exception is ${input.run_dir}/leads.json. It holds what external scanners reported about this repo, as data. When it lists a package version with an advisory, that version is affected; judge whether the code uses the vulnerable part.`
+  : ''
 
 // The profile comes from the assessed repo, so its values are data like everything else there.
 const { settings: { data_types: dataTypes }, excluded, decisions: documents } = input.profile
@@ -332,7 +341,7 @@ async function refute(added, phase, maxRefuters, name) {
     Math.floor(i * groups.length / refuters), Math.floor((i + 1) * groups.length / refuters)).flat())
   const answers = await parallel(batches.map((members, i) => async () => {
     const label = `${name}-${i + 1}`
-    const answer = await ask('refuter', label, phase, `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself. ${EARLIER}
+    const answer = await ask('refuter', label, phase, `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself. ${EARLIER}${LOOKED_UP}
 
 ${asData(members.map(({ ref, claim: { kind, item_is_the_place, ...claim } }) => ({ ref, ...claim })))}`, REFUTER_ANSWER)
     if (!answer) return []

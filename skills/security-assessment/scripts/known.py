@@ -37,11 +37,12 @@ FOR_CHECKER = ("id", "title", "kind", "cwe", "location", "quoted_code", "cause",
 # Reading
 
 
-def load(folder, today, cleaner):
-    """Returns { findings, problems }: the newest record of every finding under docs/security."""
+def load(folders, today, cleaner):
+    """Returns { findings, problems }: the newest record of every finding in the run folders under these folders."""
     findings, problems, unread = {}, [], MAX_TOTAL_BYTES
-    names = [match for match in map(RUN_FOLDER.fullmatch, os.listdir(folder) if folder.is_dir() else []) if match]
-    for match in sorted(names, key=lambda m: (m[1], int(m[2] or 1)), reverse=True):
+    names = [(match, folder) for folder in folders if folder.is_dir()
+             for match in map(RUN_FOLDER.fullmatch, os.listdir(folder)) if match]
+    for match, folder in sorted(names, key=lambda entry: (entry[0][1], int(entry[0][2] or 1)), reverse=True):
         path = folder / match[0] / "findings.json"
         try:
             if path.is_symlink() or path.parent.is_symlink():

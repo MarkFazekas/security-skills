@@ -91,6 +91,8 @@ def render(data):
         "",
         *profile_section(data.get("profile"), accepted),
         "",
+        *scanner_section(data.get("scanners")),
+        "",
         "## Findings",
         "",
         "Ordered by severity, then by status. `findings.json` holds every finding complete, also those with only a line "
@@ -200,6 +202,37 @@ def profile_section(profile, accepted):
     return lines if lines[-1] else [*lines, "- Nothing: it sets no field."]
 
 
+def scanner_section(scanners):
+    """Which outside knowledge the assessment had, and which it lacked."""
+    lines = ["## External scanners", ""]
+    if scanners is None:
+        return [*lines, "Not recorded in the findings file."]
+    if not scanners:
+        return [*lines, "None would help for this repo."]
+    states = {
+        "used": "used", "failed": "FAILED, so nothing is known from it", "not-used": "installed, not used",
+        "missing": "not installed",
+    }
+    lines += ["What a scanner reports is a lead that finders check in the code, not a finding, "
+              "and unchecked leads are listed below as `scanner-lead`.", ""]
+    for entry in scanners:
+        lines.append(f"- {plain(entry['title'])}: {states[entry['status']]}"
+                     + (f", {number(entry['results'], 'result')}" if entry["status"] == "used" else "")
+                     + (f". It would help: {plain(entry['reason'])}" if entry["suggested"] else ""))
+        lines += [f"  - {plain(problem[:1].upper() + problem[1:])}" for problem in entry["problems"]]
+        if entry["settings_left_out"]:
+            lines.append("  - Settings of the repo for this scanner were not applied: " + some(entry["settings_left_out"]))
+    return lines
+
+
+def advisories_of(finding):
+    """An advisory that no scanner reported comes from the memory of a model, which can be wrong."""
+    return ", ".join(f"{code(entry['id'])} " + (
+        f"reported by {', '.join(map(plain, entry['confirmed_by']))}"
+        + (f" for {', '.join(map(code, entry['packages']))}" if entry["packages"] else "")
+        if entry["confirmed_by"] else "NOT LOOKED UP") for entry in finding.get("advisories", []))
+
+
 def number(count, name):
     return f"{count} {name}" + "s" * (count != 1)
 
@@ -215,7 +248,8 @@ def line_of(finding):
     deadline = f", fix by {plain(finding['fix_deadline'])}" if finding.get("fix_deadline") else ""
     return (f"- {code(finding['id'])} {severity}{STATUSES[finding['status']]}{deadline}, "
             f"{code(str(location['file']) + ':' + str(location['line']))}: "
-            + plain(title[:TITLE] + "..." * (len(title) > TITLE)))
+            + plain(title[:TITLE] + "..." * (len(title) > TITLE))
+            + (f" ({advisories_of(finding)})" if finding.get("advisories") else ""))
 
 
 def finding_section(finding, notes, others):
@@ -229,6 +263,7 @@ def finding_section(finding, notes, others):
         ("First seen", plain(finding["first_seen"]) + (" (see Known findings)" if finding["known"] else "")),
         ("Confidence", plain(finding["confidence"])),
         ("Weakness", plain(f"{finding['cwe']} ({finding['kind']})")),
+        ("Advisories", advisories_of(finding) or "None named"),
         ("Location", code(f"{location['file']}:{location['line']}")),
         ("Symbol", code(location["symbol"]) if location["symbol"] else "None"),
         ("Quoted code", "data from the assessed repo\n\n" + block(finding["quoted_code"])),

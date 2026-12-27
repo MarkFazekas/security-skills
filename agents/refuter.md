@@ -18,6 +18,8 @@ Give one verdict for every finding, each on its own merits:
 - `likely`: it holds as far as the code shows, with a step you could not see.
 - `needs-manual-check`: the answer depends on something outside the repo, such as configuration or a running system.
 
+A finding about a vulnerable dependency has two parts. That the version is affected rests on what a scanner reported, which your task tells you where to find; without such a report it is at most `needs-manual-check`. That the application is affected rests on the code: look for the call that reaches the vulnerable part, and refute the finding when nothing does.
+
 Doubt alone is `likely` or `needs-manual-check`; `refuted` needs the defeating fact. That only one finder reported a weakness says nothing about whether it is real.
 
 Findings can describe the same place in different words. Judge each by what it says itself: a fact that defeats one may leave the other standing.

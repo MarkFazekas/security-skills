@@ -17,7 +17,7 @@ For each workflow: who can start it, whose code does it run, and which secrets a
 - Names that do not exist, resemble a known package or could be taken over; internal names that a public registry can also serve
 - No lock file, a lock file that the build ignores, or scripts that run at installation
 - Something downloaded and run without a hash or signature (`curl ... | sh`)
-- A version with a known vulnerability, when you are certain and the vulnerable function is used. Your knowledge of versions can be out of date; say so
+- A version with a known vulnerability, as an item of kind `scanner-lead` reports it, when the vulnerable part is used. Without such a lead, name an old version only with the words that nobody looked it up
 
 ## Docker
 

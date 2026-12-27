@@ -2,7 +2,7 @@
 
 Usage: python3 -E scripts.py SCRIPTS_FOLDER
 
-Each line of the input is a request, { "name", "args", "cwd" }, and is answered with one line,
+Each line of the input is a request, { "name", "args", "cwd", "env" }, and is answered with one line,
 { "status", "stdout", "stderr" }. The scripts are loaded once; every request runs in a process
 of its own, forked from here, so that no request can see what another one left behind.
 """
@@ -25,6 +25,7 @@ def main():
                 for source, target in ((nothing, 0), (out.fileno(), 1), (err.fileno(), 2)):
                     os.dup2(source, target)
                 os.chdir(request["cwd"])
+                os.environ.update(request["env"])
                 sys.argv = [f"{request['name']}.py", *request["args"]]
                 # Its result or exception ends this process like that of an ordinary script.
                 return scripts[request["name"]].main()

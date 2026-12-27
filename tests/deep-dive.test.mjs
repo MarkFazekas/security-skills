@@ -258,7 +258,7 @@ test('never writes outside the assessed repo', t => {
   const outside = makeRepo(t, {})
   const repo = makeRepo(t, { sample })
   symlinkSync(outside, join(repo, 'docs'))
-  assert.throws(() => script('assessment.py', ['prepare', repo]), /leads outside the repo/)
+  assert.throws(() => script('assessment.py', ['prepare', repo, '--approved-agents', '99']), /leads outside the repo/)
   assert.deepEqual(readdirSync(outside), [])
 })
 

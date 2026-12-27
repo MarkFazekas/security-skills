@@ -140,7 +140,7 @@ def take_inventory(repo, excluded=()):
             folder = Path(folder)
             for name in sorted(subfolders):
                 reason = ("assessments, which finders do not read"
-                          if (folder / name).relative_to(repo).as_posix() == ASSESSMENTS else _skip_reason(folder / name))
+                          if (folder / name).relative_to(repo).as_posix() == ASSESSMENTS else skip_reason(folder / name))
                 if name == ".git" or reason:
                     subfolders.remove(name)
                 if reason and not exclusion_of(folder / name):
@@ -189,7 +189,7 @@ def take_inventory(repo, excluded=()):
     }
 
 
-def _skip_reason(folder):
+def skip_reason(folder):
     if folder.is_symlink():
         return "symbolic link"
     if folder.name in SKIPPED_FOLDERS:
@@ -316,8 +316,12 @@ def _with_ids(file, found):
             "file": file,
             "line": line,
             "perspectives": PERSPECTIVES_BY_KIND[kind],
-            "test_code": bool(TEST_CODE.search(file.lower()) or TEST_CLASS.search(file)),
+            "test_code": is_test_code(file),
         }
+
+
+def is_test_code(file):
+    return bool(TEST_CODE.search(file.lower()) or TEST_CLASS.search(file))
 
 
 def to_json(value, indent=""):

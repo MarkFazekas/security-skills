@@ -73,6 +73,13 @@ PLACEHOLDER = re.compile(r"[$#%]?\{[^{}]{0,200}\}|\$\w{1,100}|%\(\w{1,100}\)s|%s
 CODE_REFERENCE = re.compile(r"[A-Za-z_]\w{0,100}(?:(?:\.[A-Za-z_]\w{0,100})+|.{0,2000}[(\[].{0,2000})\Z")
 
 
+PLUGIN = Path(__file__).resolve().parent.parent.parent.parent
+
+
+def cleaner_for(repo):
+    return Cleaner(repo, [(PLUGIN, "[plugin]/")])
+
+
 class Cleaner:
     """Cleans text of one assessment. Values that `learn` meets are removed wherever they are repeated."""
 

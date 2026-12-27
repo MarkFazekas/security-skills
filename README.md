@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive`: it lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill runs a `deep-dive`: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -28,9 +28,11 @@ claude plugin install security-skills@security-skills
 /security-assessment path/to/repo
 ```
 
-The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. `findings.json` holds every finding complete; `report.md` is a short overview that leads to the fixes. They describe unfixed weaknesses, so check them before you commit them to a public repo. Secret values and local paths are removed from them by code, on a best effort basis.
+The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. Before it starts, it shows the number of agents, the scanners that could help and where the report goes, and asks once. Nothing starts without that approval; a request that accepts the cost in words, such as "up to 40 agents are fine", counts as one.
 
-Each run writes a folder of its own, so keep the folders: the next assessment reads them, keeps the IDs of findings it recognises, and rechecks every open one. A finding is called fixed only with the code that shows it, and fix deadlines count from the day it was first seen. The agents that search never learn about earlier findings.
+It writes its files to `docs/security/` in the assessed repo. When the repo is public, or when it cannot tell, it asks first and offers a folder outside, by default under `~/security-assessments`. `findings.json` holds every finding complete; `report.md` is a short overview that leads to the fixes. They describe unfixed weaknesses, so check them before you share them. Secret values and local paths are removed from them by code, on a best effort basis.
+
+Each run writes a folder of its own, so keep the folders, and use the same place again: the next assessment reads them, keeps the IDs of findings it recognises, and rechecks every open one. A finding is called fixed only with the code that shows it, and fix deadlines count from the day it was first seen. The agents that search never learn about earlier findings.
 
 A repo can change the neutral defaults in `.security/profile.json`: fix deadlines, sensitive data types, ASVS level, paths to leave out, and documents that record accepted risks. Every field is optional:
 
@@ -45,7 +47,24 @@ A repo can change the neutral defaults in `.security/profile.json`: fix deadline
 
 The report lists everything the profile caused. Findings covered by a decision keep their severity and move to their own section, with the decision quoted. See [the format](docs/formats.md#organization-profile-version-1).
 
-The number of agents follows from the size of the repo and is shown before the workflow starts:
+### External scanners
+
+The assessment works without any scanner, and the report says which ones were missing. It installs nothing. With your agreement it runs those that are installed and suit the repo:
+
+| Scanner | Finds | Network |
+|---|---|---|
+| [Semgrep](https://semgrep.dev/docs/getting-started/quickstart) | Dangerous code patterns | Downloads rules; sends no code |
+| [Gitleaks](https://github.com/gitleaks/gitleaks#installing) | Secrets | None |
+| [Trivy](https://trivy.dev/docs/latest/getting-started/installation/) | Vulnerable dependencies | Downloads its database |
+| [OSV-Scanner](https://google.github.io/osv-scanner/installation/) | Vulnerable dependencies | Sends names and versions of dependencies to osv.dev |
+| [pip-audit](https://github.com/pypa/pip-audit#installation) | Vulnerable Python dependencies | Sends them to pypi.org |
+| npm audit | Vulnerable npm dependencies | Sends them to your npm registry |
+
+They work on a copy without the repo's own ignore files and scanner settings, with a time limit. A result is only a lead that a finder checks in the code. An advisory that no scanner reported, such as a CVE that a model remembers, is marked as not looked up.
+
+### Size
+
+The number of agents follows from the size of the repo:
 
 | Agents | Number |
 |---|---|
@@ -80,7 +99,7 @@ const run = await assess(t, {
 })
 ```
 
-`tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
+`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
 Code in `tests/samples` is deliberately vulnerable and is never run.
 

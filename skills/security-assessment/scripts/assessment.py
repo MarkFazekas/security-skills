@@ -2,12 +2,17 @@
 """Does the file work before and after the workflow, which cannot reach files itself.
 
 Usage:
-  python3 -E assessment.py prepare REPO [--ignore-profile]
-      make a run folder with the inventory and the shares of the finders,
-      print the arguments for the workflow
-  python3 -E assessment.py finish RUN_DIR [RESULT_FILE]
+  python3 -E assessment.py preflight REPO [--output FOLDER] [--ignore-profile]
+      print what the user decides about: size, scanners, and who could read a report in the
+      repo. It writes nothing, starts no scanner and installs nothing
+  python3 -E assessment.py prepare REPO --approved-agents N [--output repo|FOLDER]
+                                   [--scanners NAME,NAME] [--ignore-profile]
+      after the approval: run the chosen scanners, make a run folder with the inventory and
+      the shares of the finders, print the arguments for the workflow
+  python3 -E assessment.py finish RUN_DIR [RESULT_FILE] [--repo REPO]
       turn the result of the workflow into workflow-result.json, findings.json and
       report.md. Without RESULT_FILE it reads workflow-result.json in the run folder.
+      A run folder outside the repo needs --repo
 
 Everything written passes through redact.py. The formats are described in docs/formats.md.
 """
@@ -24,15 +29,17 @@ from pathlib import Path
 
 import inventory
 import known
-import redact
+import preflight
+import programs
 import repo_profile
 import report
+import scanners
 import shares
+from redact import cleaner_for
 
-ARGUMENTS_VERSION = 5
+ARGUMENTS_VERSION = 6
 RESULT_VERSION = 4
 SKILL = Path(__file__).resolve().parent.parent
-PLUGIN = SKILL.parent.parent
 
 CLAIM_FIELDS = (
     "title", "kind", "cwe", "location", "quoted_code", "cause", "exploit_condition", "scenario", "evidence",
@@ -43,42 +50,79 @@ FIXED_FIELDS = {"mode", "id", "ref", "refs", "related", "reported_by", "kind", "
                 "evidence_basis", "perspective", "phase", "shares"}
 
 
-def prepare(repo, ignore_profile=False):
-    repo = Path(repo).resolve()
+def look(repo, ignore_profile):
+    """The inventory and the profile of a repo, without writing anything."""
     if not repo.is_dir():
         raise ValueError(f"not a folder: {repo}")
-    output = repo / "docs" / "security"
-    if not output.resolve().is_relative_to(repo):
-        raise ValueError(f"{output} leads outside the repo")
     profile = repo_profile.load(repo, ignore_profile)
     listed = clean_paths(inventory.take_inventory(repo, [entry["path"] for entry in profile["excluded"]]), cleaner_for(repo))
     if not listed["code_files"] and any(entry["code_files"] for entry in listed["excluded"]):
         raise ValueError(f"{repo_profile.FILE} in the assessed repo excludes all of its code. Correct it, or add "
                          "--ignore-profile to assess without it")
-    profile = clean_profile(profile, listed, cleaner_for(repo))
+    files = programs.files_of(repo, [entry["path"] for entry in profile["excluded"]])
+    return listed, clean_profile(profile, listed, cleaner_for(repo)), files
+
+
+def check(repo, base=None, ignore_profile=False):
+    """What the user decides about before the run."""
+    repo = Path(repo).resolve()
+    listed, profile, files = look(repo, ignore_profile)
+    inside, outside = repo / inventory.ASSESSMENTS, preflight.outside_folder(repo, base)
+    record = known.load(record_folders(repo, outside), today(), cleaner_for(repo))
+    finders = shares.divide(listed["items"])
+    return {
+        "repo": str(repo),
+        "visibility": preflight.visibility(repo),
+        "output": {
+            "in_repo": str(inside), "earlier_runs_in_repo": preflight.earlier_runs(inside),
+            "outside": str(outside), "earlier_runs_outside": preflight.earlier_runs(outside),
+        },
+        "size": size_of(listed["items"], finders, [], known.batches(record["findings"]), profile),
+        "scanners": scanners.survey(repo, files),
+        "profile": profile,
+    }
+
+
+def prepare(repo, approved, chosen=(), output=None, ignore_profile=False):
+    repo = Path(repo).resolve()
+    listed, profile, files = look(repo, ignore_profile)
+    folder = output_folder(repo, output)
+    in_repo = repo / inventory.ASSESSMENTS
     now = datetime.now(timezone.utc)
-    record = known.load(output, now.strftime("%Y-%m-%d"), cleaner_for(repo))
+    record = known.load(record_folders(repo, folder), today(), cleaner_for(repo))
     to_check, left_out = known.batches(record["findings"])
-    run_dir = make_run_dir(output, f"{now.strftime('%Y%m%dT%H%M%SZ')}-deep-dive")
+    suitable = scanners.survey(repo, files)
+    for name in chosen:
+        if not any(entry["name"] == name and entry["installed"] for entry in suitable):
+            raise ValueError(f"{name} is not a scanner that is installed and suits this repo; see preflight")
+    finders = shares.divide(listed["items"])
+    most = size_of(listed["items"], finders, [], (to_check, left_out), profile)["agents_at_most"]
+    if approved is None or approved < most:
+        raise ValueError(f"this assessment can take {most} agents, and "
+                         + ("nobody approved it" if approved is None else f"only {approved} were approved")
+                         + f". Ask the user, then add --approved-agents {most}")
+    leads, results = scanners.run(repo, list(dict.fromkeys(chosen)), files, cleaner_for(repo))
+    items = listed["items"] + leads
+    finders = shares.divide(items)
+    rest = shares.rest(items, finders)
+
+    run_dir = make_run_dir(folder, f"{now.strftime('%Y%m%dT%H%M%SZ')}-deep-dive")
     write_json(run_dir / "known.json", {**record, "not_rechecked": [finding["id"] for finding in left_out]})
     (run_dir / "known").mkdir()
     for number, batch in enumerate(to_check, 1):
         write_json(run_dir / "known" / f"known-{number}.json", {"findings": batch})
     write_json(run_dir / "inventory.json", listed)
+    write_json(run_dir / "leads.json", {"version": 1, "leads": leads})
     write_json(run_dir / "profile.json", profile)
-    finders = shares.divide(listed["items"])
+    write_json(run_dir / "preflight.json", {
+        "version": 1, "in_repo": folder == in_repo, "scanners": [scanner_result(entry, results) for entry in suitable]})
     (run_dir / "shares").mkdir()
-    rest = shares.rest(listed["items"], finders)
     for share in finders + rest:
-        items = [{key: item[key] for key in ("id", "kind", "file", "line", "test_code")} for item in share["items"]]
-        write_json(run_dir / "shares" / f"{share['id']}.json", {**share, "items": items})
-    assigned = {(finder["perspective"], item["id"]) for finder in finders for item in finder["items"]}
-    checks = [(perspective, item) for item in listed["items"] for perspective in item["perspectives"]]
-    matching = any(not document["problem"] for document in profile["decisions"])
-    unassigned = [item for perspective, item in checks if (perspective, item["id"]) not in assigned]
-    kinds = {perspective: Counter(item["kind"] for item in listed["items"] if perspective in item["perspectives"])
+        fields = ("id", "kind", "file", "line", "test_code", "lead")
+        own = [{key: item[key] for key in fields if key in item} for item in share["items"]]
+        write_json(run_dir / "shares" / f"{share['id']}.json", {**share, "items": own})
+    kinds = {perspective: Counter(item["kind"] for item in items if perspective in item["perspectives"])
              for perspective in shares.PASSES}
-    gap_agents = shares.GAP_ROUNDS * (shares.MAX_GAP_FINDERS + shares.MAX_GAP_REFUTERS)
 
     def counted(share):
         return {**share, "items": len(share["items"]), "test_items": sum(item["test_code"] for item in share["items"])}
@@ -88,6 +132,7 @@ def prepare(repo, ignore_profile=False):
         "repo": str(repo),
         "run_dir": str(run_dir),
         "references_dir": str(SKILL / "references"),
+        "approved_agents": approved,
         "finders": [counted(finder) for finder in finders],
         "profile": profile,
         "refutation": {"batch": shares.REFUTATION_BATCH, "max_refuters": shares.MAX_REFUTERS},
@@ -95,21 +140,64 @@ def prepare(repo, ignore_profile=False):
             "rounds": shares.GAP_ROUNDS, "max_finders": shares.MAX_GAP_FINDERS, "max_refuters": shares.MAX_GAP_REFUTERS,
             "share": shares.SHARE, "items": kinds, "rest": [counted(share) for share in rest],
         },
-        # Only numbers: what the known findings say never passes through the arguments.
+        # Only numbers: what scanners and the known findings say never passes through the arguments.
+        "leads": len(leads),
         "known": [{"id": f"known-{number}", "findings": len(batch)} for number, batch in enumerate(to_check, 1)],
-        "size": {
-            "inventory_items": len(listed["items"]),
-            "in_test_code": sum(item["test_code"] for item in listed["items"]),
-            "checks": len(checks),
-            "checks_not_assigned": len(unassigned),
-            "checks_not_assigned_in_test_code": sum(item["test_code"] for item in unassigned),
-            "finders": len(finders),
-            "known_findings": sum(map(len, to_check)) + len(left_out),
-            # What the first round leaves out is certain to be searched afterwards.
-            "agents_at_least": len(finders) + 1 + len(rest) + len(to_check),
-            "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + len(to_check) + 1 + matching,
-        },
+        "size": size_of(items, finders, rest, (to_check, left_out), profile),
     }
+
+
+def size_of(items, finders, rest, batches, profile):
+    """For the approval. Leads never add a finder, so the most agents are the same with and without scanners."""
+    to_check, left_out = batches
+    assigned = {(finder["perspective"], item["id"]) for finder in finders for item in finder["items"]}
+    checks = [(perspective, item) for item in items for perspective in item["perspectives"]]
+    unassigned = [item for perspective, item in checks if (perspective, item["id"]) not in assigned]
+    matching = any(not document["problem"] for document in profile["decisions"])
+    gap_agents = shares.GAP_ROUNDS * (shares.MAX_GAP_FINDERS + shares.MAX_GAP_REFUTERS)
+    return {
+        "inventory_items": sum(item["kind"] != scanners.KIND for item in items),
+        "in_test_code": sum(item["test_code"] for item in items if item["kind"] != scanners.KIND),
+        "checks": len(checks),
+        "checks_not_assigned": len(unassigned),
+        "checks_not_assigned_in_test_code": sum(item["test_code"] for item in unassigned),
+        "finders": len(finders),
+        "known_findings": sum(map(len, to_check)) + len(left_out),
+        # What the first round leaves out is certain to be searched afterwards.
+        "agents_at_least": len(finders) + 1 + len(rest) + len(to_check),
+        "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + len(to_check) + 1 + matching,
+    }
+
+
+def scanner_result(entry, results):
+    """What the findings file says about a scanner that suits the repo."""
+    unused = {"status": "not-used" if entry["installed"] else "missing", "results": 0, "problems": [], "settings_left_out": []}
+    return {**{field: entry[field] for field in ("name", "title", "reason", "suggested")}, **results.get(entry["name"], unused)}
+
+
+def output_folder(repo, output):
+    """Where the run folder goes. Into the repo only when nobody else can read it there, or the user chose it."""
+    inside = repo / inventory.ASSESSMENTS
+    if output not in (None, "repo"):
+        return preflight.outside_folder(repo, output)
+    if not inside.resolve().is_relative_to(repo):
+        raise ValueError(f"{inside} leads outside the repo")
+    seen = preflight.visibility(repo)
+    if output is None and seen["status"] in ("public", "unknown"):
+        raise ValueError(
+            f"a report in the repo could become public ({seen['reason']}). Ask the user, then add "
+            '"--output repo" to write into it anyway, or "--output FOLDER" for a folder outside of it')
+    return inside
+
+
+def record_folders(repo, folder):
+    """Earlier assessments in the repo count wherever this one goes, so that no open finding is lost."""
+    inside = repo / inventory.ASSESSMENTS
+    return list(dict.fromkeys([*([inside] if inside.resolve().is_relative_to(repo) else []), folder]))
+
+
+def today():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
 def make_run_dir(output, name):
@@ -125,10 +213,22 @@ def make_run_dir(output, name):
     raise ValueError(f"{output / name} exists already")
 
 
-def finish(run_dir, result_file=None):
+def repo_of(run_dir, repo=None):
+    """The assessed repo of a run folder. Only a run folder outside the repo needs to be told."""
+    if read_json(run_dir / "preflight.json")["in_repo"]:
+        return run_dir.parent.parent.parent
+    if repo is None or not Path(repo).is_dir():
+        raise ValueError("the run folder is outside the assessed repo: add --repo with the folder of the repo")
+    return Path(repo).resolve()
+
+
+def finish(run_dir, result_file=None, repo=None):
     run_dir = Path(run_dir).resolve()
-    repo = run_dir.parent.parent.parent
+    repo = repo_of(run_dir, repo)
+    checked = read_json(run_dir / "preflight.json")
     listed = read_json(run_dir / "inventory.json")
+    leads = read_json(run_dir / "leads.json")["leads"]
+    listed["items"] += leads
     result = read_result(Path(result_file) if result_file else run_dir / "workflow-result.json", repo)
     profile = read_json(run_dir / "profile.json")
     record = read_json(run_dir / "known.json")
@@ -150,10 +250,13 @@ def finish(run_dir, result_file=None):
     lost = [{"phase": "Find", "detail": f"{finder['id']} is missing from the result"}
             for finder in assigned if "pass" in finder and finder["id"] not in ran]
     created = datetime.now(timezone.utc)
-    today = created.strftime("%Y-%m-%d")
     source = source_for(repo, cleaner)
-    built, ids = build_findings(result["findings"], repo, listed["items"], today, source)
+    built, ids = build_findings(result["findings"], repo, listed["items"], today(), source)
     lost += add_known(built, ids, record, result["known"], source)
+    for finding in built:
+        finding["advisories"] = scanners.advisories_in(texts_of(finding), leads)
+    failed = [{"phase": "Scanners", "detail": f"{entry['title']}: {problem}"}
+              for entry in checked["scanners"] for problem in entry["problems"]]
     # The quotes were cleaned with the result, so they are compared with the cleaned lines of the documents.
     documents = {file: "\n".join(map(cleaner.text, text.split("\n"))) for file, text in documents.items()}
     not_accepted = accept_decisions(result["decisions"] + earlier_decisions(built, record), built, ids, documents)
@@ -169,9 +272,10 @@ def finish(run_dir, result_file=None):
         "findings": built,
         "groups": build_groups(result["groups"], built, ids),
         "profile": profile,
+        "scanners": checked["scanners"],
         "map": result["map"],
         "coverage": build_coverage(result["finders"], assigned, listed),
-        "gaps": result["gaps"] + lost + not_accepted,
+        "gaps": result["gaps"] + failed + lost + not_accepted,
     }
     write_json(run_dir / "findings.json", findings)
     (run_dir / "report.md").write_text(report.render(findings), encoding="utf-8")
@@ -198,10 +302,6 @@ def read_result(path, repo):
 
 
 # Cleaning
-
-
-def cleaner_for(repo):
-    return redact.Cleaner(repo, [(PLUGIN, "[plugin]/")])
 
 
 def clean_paths(listed, cleaner):
@@ -287,7 +387,7 @@ def source_lines(repo, file):
 # Findings
 
 
-def build_findings(reported, repo, items, today, source):
+def build_findings(reported, repo, items, day, source):
     """The findings, and the ID that each reference of the workflow got."""
     lines_of_items = {item["id"]: (item["file"], item["line"]) for item in items}
     cleaner = cleaner_for(repo)
@@ -310,10 +410,11 @@ def build_findings(reported, repo, items, today, source):
                           for other in finding["other_reports"]],
         "related": [ids[ref] for ref in finding["related"]],
         "asvs": [],
-        "first_seen": today,
+        "first_seen": day,
         "known": None,
         "fix_deadline": None,
         "accepted_decision": None,
+        "advisories": [],
     } for finding in reported]
     return built, ids
 
@@ -426,6 +527,13 @@ def claim_fields(claim):
     return {field: claim[field] for field in CLAIM_FIELDS}
 
 
+def texts_of(finding):
+    """What agents say about a finding, without the code they quote."""
+    fields = ("title", "cause", "exploit_condition", "scenario", "fix", "verification", "uncertainty")
+    return [text for claim in (finding, *finding["other_reports"])
+            for text in (*(claim[field] for field in fields), claim["evidence"]["text"])]
+
+
 def statement_line(finding, lines_of_items):
     """An agent may point at the start or the middle of a statement. The item says where it starts."""
     file, line = lines_of_items.get(finding["item"], (None, None))
@@ -501,16 +609,29 @@ def write_json(path, value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    checking = commands.add_parser("preflight")
     preparing = commands.add_parser("prepare")
-    preparing.add_argument("folder", metavar="REPO")
-    preparing.add_argument("--ignore-profile", action="store_true", help=f"assess without {repo_profile.FILE}")
+    for command in (checking, preparing):
+        command.add_argument("folder", metavar="REPO")
+        command.add_argument("--ignore-profile", action="store_true", help=f"assess without {repo_profile.FILE}")
+    checking.add_argument("--output", metavar="FOLDER", help="where assessments outside the repo are kept, "
+                          f"by default ~/{preflight.OUTSIDE}")
+    preparing.add_argument("--output", metavar="repo|FOLDER", help='"repo" for its docs/security, or a folder outside the repo')
+    preparing.add_argument("--approved-agents", type=int, metavar="N", help="the most agents that the user agreed to")
+    preparing.add_argument("--scanners", default="", metavar="NAMES", help="installed scanners that the user agreed to, with commas")
     finishing = commands.add_parser("finish")
     finishing.add_argument("folder", metavar="RUN_DIR")
     finishing.add_argument("result", metavar="RESULT_FILE", nargs="?")
+    finishing.add_argument("--repo", help="the assessed repo, when the run folder is outside of it")
     options = parser.parse_args()
     try:
-        answer = (prepare(options.folder, options.ignore_profile) if options.command == "prepare"
-                  else finish(options.folder, options.result))
+        if options.command == "preflight":
+            answer = check(options.folder, options.output, options.ignore_profile)
+        elif options.command == "prepare":
+            chosen = [name.strip() for name in options.scanners.split(",") if name.strip()]
+            answer = prepare(options.folder, options.approved_agents, chosen, options.output, options.ignore_profile)
+        else:
+            answer = finish(options.folder, options.result, options.repo)
     except KeyError as error:
         sys.exit(f"assessment.py: a file lacks the field {error}")
     except (OSError, ValueError) as error:

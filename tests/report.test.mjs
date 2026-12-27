@@ -6,7 +6,7 @@ import { quadraticRegex, refs, reports, rules } from './answers.mjs'
 import { assess, makeRepo, ROOT, script } from './harness.mjs'
 
 const FIELDS = [
-  'ID', 'Status', 'Severity', 'Fix deadline', 'First seen', 'Confidence', 'Weakness', 'Location', 'Symbol', 'Quoted code',
+  'ID', 'Status', 'Severity', 'Fix deadline', 'First seen', 'Confidence', 'Weakness', 'Advisories', 'Location', 'Symbol', 'Quoted code',
   'Cause', 'Exploit condition', 'Fix', 'Verify the fix', 'Not certain', 'Related findings', 'Fixed by the same change',
 ]
 
@@ -60,7 +60,7 @@ test('text from the assessed repo cannot leave its field in the report', async t
     .replace(/(`+)[^\n]*?[^`\n]\1(?!`)$/gm, 'CODE')
   assert.equal(run.findings.groups.length, 1)
   assert.deepEqual(outsideFences.match(/^#+ .*/gm).filter(line => !line.startsWith('### ')), [
-    '# Security assessment', '## Summary', '## Profile of the assessed repo', '## Findings', '## Hardening advice', '## Low and info findings',
+    '# Security assessment', '## Summary', '## Profile of the assessed repo', '## External scanners', '## Findings', '## Hardening advice', '## Low and info findings',
     '## Accepted decisions', '## Known findings', '## Refuted findings', '## Limits of this assessment',
     '## Perspectives', '## Unchecked inventory items', '## Not read or read in part',
   ])

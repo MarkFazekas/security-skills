@@ -1,9 +1,9 @@
 // Runs a whole assessment without a model: the real scripts and the real workflow
 // script, with scripted answers in place of the agents. See "Tests" in the README.
-import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
@@ -13,15 +13,19 @@ export const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SCRIPTS = join(ROOT, 'skills/security-assessment/scripts')
 const PLUGIN = JSON.parse(readFileSync(join(ROOT, '.claude-plugin/plugin.json'), 'utf8')).name
 const COMPILED = mkdtempSync(join(tmpdir(), 'compiled-')) // keeps the plugin's folder clean and saves time
-process.on('exit', () => rmSync(COMPILED, { recursive: true, force: true }))
+process.on('exit', () => [COMPILED, PROGRAMS].forEach(folder => rmSync(folder, { recursive: true, force: true })))
+// What the scripts can find on this machine must not decide what a test sees: only Git is there.
+export const PROGRAMS = mkdtempSync(join(tmpdir(), 'programs-'))
+symlinkSync(process.env.PATH.split(delimiter).map(folder => join(folder, 'git')).find(existsSync), join(PROGRAMS, 'git'))
 const SCHEMA_LIMIT = 4096 // characters; auto mode refuses to start an agent with a larger schema
 
-const command = (name, args) => ['python3', ['-E', '-X', `pycache_prefix=${COMPILED}`, join(SCRIPTS, name), ...args]]
+const PYTHON = execFileSync('python3', ['-E', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim()
+const command = (name, args) => [PYTHON, ['-E', '-X', `pycache_prefix=${COMPILED}`, join(SCRIPTS, name), ...args]]
 
 /** Runs one of the skill's scripts. Throws with its error output when it fails. */
-export function script(name, args, { cwd, env } = {}) {
+export function script(name, args, { cwd, env, input } = {}) {
   const run = spawnSync(...command(name, args), {
-    cwd, env: { ...process.env, ...env }, encoding: 'utf8',
+    cwd, env: { ...process.env, PATH: PROGRAMS, ...env }, input, encoding: 'utf8',
   })
   if (run.error) throw run.error
   if (run.status !== 0) throw new Error(`${name} exited with ${run.status}: ${run.stderr}`)
@@ -32,10 +36,10 @@ export function script(name, args, { cwd, env } = {}) {
  * The same without starting Python again: one process for each test file has the scripts loaded and
  * forks for every call. It takes one call at a time, so that the tests do not overload the machine.
  */
-export function quickScript(name, args, { cwd = ROOT } = {}) {
+export function quickScript(name, args, { cwd = ROOT, env = {} } = {}) {
   const call = queue.then(async () => {
     server ??= startServer()
-    const answer = await server.ask({ name: name.replace(/\.py$/, ''), args, cwd })
+    const answer = await server.ask({ name: name.replace(/\.py$/, ''), args, cwd, env: { PATH: PROGRAMS, ...env } })
     if (answer.status !== 0) throw new Error(`${name} exited with ${answer.status}: ${answer.stderr}`)
     return answer.stdout
   })
@@ -46,7 +50,7 @@ let queue = Promise.resolve()
 let server = null
 
 function startServer() {
-  const child = spawn('python3', ['-E', '-X', `pycache_prefix=${COMPILED}`, join(ROOT, 'tests/scripts.py'), SCRIPTS], {
+  const child = spawn(PYTHON, ['-E', '-X', `pycache_prefix=${COMPILED}`, join(ROOT, 'tests/scripts.py'), SCRIPTS], {
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const lines = createInterface({ input: child.stdout })
@@ -56,7 +60,10 @@ function startServer() {
   return {
     ask: request => new Promise((resolve, reject) => {
       hold(true)
-      const ended = () => reject(new Error('tests/scripts.py stopped'))
+      const ended = () => {
+        server = null
+        reject(new Error('tests/scripts.py stopped'))
+      }
       child.once('exit', ended)
       lines.once('line', line => {
         child.off('exit', ended)
@@ -91,18 +98,19 @@ export function makeRepo(t, { sample, files = {} }) {
  * stands for an agent that died; a thrown error for a failed call. The mapper and the rater
  * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
  * `separate` starts Python for each script, like a user does.
+ * `env` adds environment variables, such as a PATH with fake scanners (tests/programs.mjs).
  */
-export async function assess(t, { repo = null, sample, files, agents, options = [], separate = false }) {
+export async function assess(t, { repo = null, sample, files, agents, options = [], env, separate = false }) {
   const run = separate ? script : quickScript
   repo ??= makeRepo(t, { sample, files })
-  const args = JSON.parse(await run('assessment.py', ['prepare', repo, ...options], { cwd: repo }))
+  const args = JSON.parse(await run('assessment.py', ['prepare', repo, '--approved-agents', '99', ...options], { cwd: repo, env }))
   const inventory = readJson(join(args.run_dir, 'inventory.json'))
   const calls = []
   const result = await runWorkflow('deep-dive', args, fakeAgent({ ...DEFAULTS, ...agents }, inventory, calls))
   // The Workflow tool leaves the result in a file of its own.
   const resultFile = join(makeRepo(t, {}), 'output.json')
   writeFileSync(resultFile, JSON.stringify({ result }))
-  await run('assessment.py', ['finish', args.run_dir, resultFile], { cwd: repo })
+  await run('assessment.py', ['finish', args.run_dir, resultFile, '--repo', repo], { cwd: repo, env })
   return {
     repo, runDir: args.run_dir, resultFile, args, inventory, calls,
     findings: readJson(join(args.run_dir, 'findings.json')),

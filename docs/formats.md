@@ -1,12 +1,14 @@
 # File formats
 
-Every assessment leaves a folder of its own in the assessed repo, `docs/security/<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
+Every assessment leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. It is in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
 
 | File | Written by | For |
 |---|---|---|
 | `findings.json` | `assessment.py finish` | Source of truth: fixing agents and other tools |
 | `report.md` | `report.py`, from `findings.json` alone | Short overview for agents and people |
 | `inventory.json` | `inventory.py` | Evidence of what was listed |
+| `preflight.json` | `assessment.py prepare` | What became of the external scanners, and whether this folder is in the repo; input for `finish` |
+| `leads.json` | `assessment.py prepare`, from the scanners | [Scanner leads](#scanner-leads) for the refuters; input for `finish` |
 | `profile.json` | `assessment.py prepare` | The settings that applied, and what the repo changed; input for `finish` |
 | `shares/<finder>.json`, `shares/<perspective>-rest-<n>.json` | `assessment.py prepare`, from the inventory | That finder, or a gap finder, and `finish` |
 | `known.json` | `assessment.py prepare`, from the earlier findings files | The known findings as this run saw them; input for `finish` |
@@ -63,7 +65,8 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
         "before": { "status": "likely", "date": "2026-01-10", "reason": "The caller was not seen." }
       },
       "fix_deadline": "2026-02-09",
-      "accepted_decision": null
+      "accepted_decision": null,
+      "advisories": []
     }
   ],
   "groups": [],
@@ -80,6 +83,13 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
     "code_files": 40,
     "decisions": [{ "file": "docs/decisions.md", "problem": null }]
   },
+  "scanners": [
+    {
+      "name": "trivy", "title": "Trivy", "status": "used", "results": 3, "suggested": false,
+      "reason": "knows which dependency versions have published vulnerabilities; the repo has uv.lock",
+      "problems": [], "settings_left_out": [".trivyignore"]
+    }
+  ],
   "map": {
     "purpose": "A web application with public comments.",
     "permissions": ["Anonymous visitors may post comments (comments.py:15)."],
@@ -131,6 +141,7 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
 | `known` | What earlier assessments say about it, or `null` for a new finding; see [Known findings](#known-findings) |
 | `fix_deadline` | `first_seen` plus the days that the profile gives for the severity, so that a new assessment does not move it. `null` when refuted, fixed, unrated or accepted, and when the profile sets no deadline |
 | `accepted_decision` | `{ "file", "line", "quote", "reason" }` of the decision that covers the finding, or `null`. The quote stands in the document at that line, which code has checked; that it covers the finding is a proposal of an agent, and `reason` explains it. Status and severity stay as they are |
+| `advisories` | `{ "id", "confirmed_by", "packages" }` for every advisory, such as a CVE, that the finding names. `confirmed_by` lists the scanners that reported it for this repo, `packages` for which package and version. With an empty `confirmed_by`, nobody looked it up: it comes from the memory of a model |
 
 **Merging.** Reports of different finders become one finding when they have the same `kind` and the same place: the same line, or the same inventory item. Items that stand for a whole request handler or file, such as `endpoint`, do not count as a place. In doubt reports stay separate findings that name each other in `related`: another kind on the same line, the same function or item, or two reports of one finder. A refuter judges every merged report by itself. When the results differ, the reports become separate findings again (ADR 0005).
 
@@ -179,6 +190,8 @@ The report names up to ten places for each kind of unchecked item. When there ar
 
 `profile` tells which settings applied: `source` is `repo`, `defaults` (no profile) or `ignored` (at the user's request). `changes`, `excluded` and `decisions` are everything the profile of the repo caused. `files` counts what an exclusion leaves out, `code_files` those that the inventory would have searched; `code_files` of the profile itself counts the files that were searched. `problem` says why a decision document could not be used. In a findings file without `profile`, `fix_deadline` or `groups`, these were not recorded.
 
+`scanners` lists every external scanner that suits the repo. `status` is `used`, `failed`, `not-used` (installed, but the user did not choose it) or `missing`; `suggested` marks a missing one whose work no installed scanner does. `results` counts what it reported, before several scanners' results became one lead. `problems` are also in `gaps`. `settings_left_out` names files with which the repo would have changed what the scanner reports. A findings file without `scanners` did not record them.
+
 `map` is what the mapping agent wrote about the application, or `null`. It is a claim, not evidence.
 
 `gaps` lists work that failed or came back empty, as `{ "phase", "detail" }`.
@@ -190,6 +203,44 @@ The report names up to ten places for each kind of unchecked item. When there ar
 - **From the profile**: every changed setting, every excluded path with its number of files, and every decision document.
 
 The order is by severity, then status. Unrated findings come after the medium ones and are shown in full. The report refuses a file whose `groups` would hide a finding.
+
+## Preflight
+
+`assessment.py preflight REPO` prints what the user decides about. It writes nothing and starts no scanner.
+
+| Field | Meaning |
+|---|---|
+| `visibility` | `{ "status", "reason" }`: `public`, `private`, `no-remote` or `unknown`. It follows from all git remotes, looked up with `gh`. One public remote makes the repo public. A remote that is not on github.com, or that `gh` cannot see, makes it unknown |
+| `output` | Both places for the run folder, and how many earlier runs each holds |
+| `size` | As in the workflow arguments, without leads of scanners. They never raise `agents_at_most` |
+| `scanners` | `{ name, title, installed, suggested, reason, network, install }` for each scanner that suits the languages and lock files of the repo |
+| `profile` | As in the findings file |
+
+`prepare` enforces the decisions: it stops when `--approved-agents` is missing or lower than `agents_at_most`, and when the repo is public or unknown and `--output` does not say where to write. The workflow refuses arguments without the approval, too.
+
+### Where the run folder is
+
+- `--output repo`: `docs/security/` in the repo. Without `--output` as well, when the repo is private or has no remote.
+- `--output FOLDER`: `FOLDER/<repo>-<hash>/`. The hash comes from the first git remote, or from the path of a repo without one, so every run and clone finds the same folder again. `preflight` looks in `~/security-assessments` unless `--output` names another folder. `finish` needs `--repo` then.
+
+Known findings are read from the chosen folder. An assessment outside the repo reads those in `docs/security/` too.
+
+## Scanner leads
+
+`leads.json` is `{ "version": 1, "leads": [...] }`. A lead has the fields of an inventory item, with the kind `scanner-lead`, and `lead`:
+
+```json
+{
+  "scanners": ["npm-audit", "trivy"], "rule": "vulnerable-dependency", "message": "Command Injection in lodash",
+  "package": "lodash", "version": "4.17.20", "advisories": ["CVE-2021-23337"], "fixed_in": "4.17.21"
+}
+```
+
+- It is in the share of one perspective: vulnerable dependencies, workflows and Docker files in `supply-chain`, others by the CWE of the rule, or else in `injection`. The gap search and `coverage` treat it like an inventory item, so a lead that nobody checked is in `coverage.unchecked`. What scanners report about one version of a package in one file is one lead.
+- Leads add no finder. They fill free room after application code and before test code; what does not fit goes to the gap search.
+- A scanner works on a copy of the files that the inventory reads, or of the lock files alone, without the settings of the repo that could hide something, and with comments such as `nosemgrep` turned off. It gets no tokens from the environment, 240 seconds, and at most 300 of its results are used. Files over 1 MB (lock files: 20 MB) are left out.
+- No scanner builds or installs a package. pip-audit therefore reads only `requirements.txt` files with exact versions, and OSV-Scanner and Trivy do not resolve what a lock file leaves open.
+- The secret that Gitleaks found is never read, only its place and rule.
 
 ## Organization profile, version 1
 
@@ -255,11 +306,11 @@ What to know when reading it:
 
 - Every assessment has at least ten finders: one for each perspective, and a second, independent one for `authorization`, `resource-exhaustion` and `ai`.
 - A finder gets at most 150 items. A perspective with more items of application code gets more finders, up to 20 in total. First finders come before second ones, so that every item is given out once before any item is given out twice.
-- Test and sample code never adds a finder. It fills the room that is left, at the end of each share.
+- Scanner leads and test and sample code never add a finder. They fill the room that is left at the end of each share, leads first.
 - The second finder gets the items in the opposite order, works backwards from the effect, and does not get the map.
 - What does not fit is in no finder's share. Up to six further shares, called `<perspective>-rest-<n>`, hold it for the gap search, application code first. The rest is in `coverage.unchecked` with `assigned: false`.
 
-A share is `{ "id", "perspective", "pass", "items": [...] }` with one item per line, each with `id`, `kind`, `file`, `line` and `test_code`. A finder is called `<perspective>-<pass>`, with a letter added when there are several for one pass, such as `injection-1b`.
+A share is `{ "id", "perspective", "pass", "items": [...] }` with one item per line, each with `id`, `kind`, `file`, `line` and `test_code`, and `lead` for a scanner lead. A finder is called `<perspective>-<pass>`, with a letter added when there are several for one pass, such as `injection-1b`.
 
 ### Gap search
 
@@ -271,18 +322,20 @@ After the first refutation, the workflow searches again what nobody checked: the
 - Its findings are merged with the earlier ones, refuted, rated and grouped like them. Rating and grouping happen once, after the last round.
 - The workflow cannot read files. It compares the number of items with the IDs that came back, so an ID that is wrong but looks right can keep an item out of the gap search. `finish` compares the IDs themselves, so such an item is still listed as unchecked.
 
-## Workflow arguments, version 5
+## Workflow arguments, version 6
 
 `assessment.py prepare` prints them; the skill passes them on unchanged.
 
 | Field | Meaning |
 |---|---|
-| `version` | `5` |
+| `version` | `6` |
+| `approved_agents` | The most agents that the user agreed to |
 | `repo`, `run_dir`, `references_dir` | Absolute paths |
 | `finders` | `{ id, perspective, pass, items, test_items }` for each finder, with the number of items and how many of them are test or sample code. The items themselves are in the share files, so the arguments stay small in a large repo |
 | `profile` | As in the findings file |
 | `refutation` | `batch`: weaknesses for one refuter; `max_refuters`: beyond this number, the batches grow |
 | `gaps` | Limits of the gap search (`rounds`, `max_finders`, `max_refuters`, and `share`, the most items for one finder), `items`: the number of items by perspective and kind, and `rest`: the further shares, like `finders` |
+| `leads` | Number of scanner leads. Their text is only in the files |
 | `known` | `{ id, findings }` for each known-finding checker, with the number of findings; empty when none is open |
 | `size` | For the user, before the run: number of items and checks, checks that no finder of the first round gets, finders of that round, open known findings, and the least and most agents |
 

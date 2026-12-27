@@ -82,6 +82,10 @@ _Avoid_: Config, policy
 A local, opt-in run of code on a disposable copy to prove or disprove a weakness.
 _Avoid_: Exploit, pentest
 
+**Scanner lead**:
+What an external scanner reported about the repo, which a finder checks in the code like an inventory item.
+_Avoid_: Scanner finding, alert, result
+
 **Preflight**:
-The check before an assessment of which external scanners are installed and which would help for this project.
+The look at a repo before an assessment, from which the user decides: its size, which external scanners are installed or would help, and who could read a report in the repo.
 _Avoid_: Setup, tool check
