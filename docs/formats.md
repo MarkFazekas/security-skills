@@ -13,7 +13,7 @@ Every assessment leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` 
 | `shares/<finder>.json`, `shares/<perspective>-rest-<n>.json` | `assessment.py prepare`, from the inventory | That finder, or a gap finder, and `finish` |
 | `probes/<probe>/` | `probe.py`, when probes are on | The script and `result.json` of each [probe](#probes); input for `finish` |
 | `known.json` | `assessment.py prepare`, from the earlier findings files | The known findings as this run saw them; input for `finish` |
-| `known/known-<n>.json` | `assessment.py prepare` | The known-finding checkers: the open ones, without severity or status |
+| `known/known-<n>.json` | `assessment.py prepare` | The known-finding checkers, and afterwards the rater for grouping: the open ones, without severity or status |
 | `workflow-result.json` | `assessment.py finish`, a cleaned copy of what the workflow returned | Evidence; input for running `finish` again |
 
 Each format has its own `version`, a whole number. It goes up when a field is removed, renamed or changes meaning. New fields can appear without a new version, so ignore fields you do not know.
@@ -149,7 +149,7 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
 
 **Merging.** Reports of different finders become one finding when they have the same `kind` and the same place: the same line, or the same inventory item. Items that stand for a whole request handler or file, such as `endpoint`, do not count as a place. In doubt reports stay separate findings that name each other in `related`: another kind on the same line, the same function or item, or two reports of one finder. A refuter judges every merged report by itself. When the results differ, the reports become separate findings again (ADR 0005).
 
-**Groups.** `groups` lists findings that share a root cause or that one change fixes, as `{ "lead", "others", "reason" }` with IDs. A finding is in one group at most, and a finding in no group stands alone. The rater proposes the groups; the worst finding leads: weaknesses before advice, then by severity, then by status. Being in a group changes nothing about a finding, and refuted and accepted findings are never in one. Groups that contradict each other or name unknown findings are not applied, which is a gap (ADR 0006).
+**Groups.** `groups` lists findings that share a root cause or that one change fixes, as `{ "lead", "others", "reason" }` with IDs. A finding is in one group at most, and a finding in no group stands alone. The rater proposes the groups; the worst finding leads: weaknesses before advice, then by severity, then by status. Known findings that were rechecked take part, also those that the search missed: they keep their ID, severity and first day. Being in a group changes nothing about a finding, and refuted and accepted findings are never in one. Groups that contradict each other or name unknown findings are not applied, which is a gap (ADR 0006).
 
 **IDs.** An ID is made from `kind`, the file, and the text of the line where the statement starts, not from the line number, the CWE or the words of an agent. By itself it would change when that line is edited, the file is renamed or an identical line is added above it. `finish` therefore compares every finding with the known ones and gives a recognised finding its earlier ID back. An ID never passes to another finding. Several findings of one kind on one line are told apart by the order of CWE and title.
 
@@ -205,7 +205,7 @@ The report names up to ten places for each kind of unchecked item. When there ar
 ### What the report shows
 
 - **In full**: lead findings, and findings that stand alone, unless they are advice, low or info. Each has the same fields in the same order; `scenario`, `evidence.text`, `refutation.reason`, `severity.reason` and `other_reports` are only in the findings file.
-- **As a line** with ID, severity, status and place: the other findings of a group, under their lead; hardening advice; low and info findings; refuted findings; accepted findings, with the quoted decision and its file and line; every known finding with the result of its recheck, and the proof of a fix.
+- **As a line** with ID, severity, status and place: the other findings of a group, under their lead; hardening advice; low and info findings; refuted findings; accepted findings, with the quoted decision and its file and line; every known finding with the result of its recheck. For one that is still open that is all, because it is described above; for the others the reason follows, and the proof of a fix.
 - **From the profile**: every changed setting, every excluded path with its number of files, and every decision document.
 
 The order is by severity, then status. Unrated findings come after the medium ones and are shown in full. The report refuses a file whose `groups` would hide a finding.
@@ -384,7 +384,7 @@ After the first refutation, the workflow searches again what nobody checked: the
 | `findings` | The finder's claim with `ref`, `kind`, `reported_by`, `other_reports`, `status`, `refutation`, `severity`, `hardening`, and `related` as references. `item_is_the_place` says whether the item may stand for the line |
 | `probes` | `{ ref, outcome, probe, reason }` for each finding that the prober worked on; `finish` compares it with the records |
 | `known` | `{ id, result, reason, file, line, symbol, quoted_code }` for each recheck; `finish` checks the quote of a fix |
-| `groups` | `{ refs, reason }` for each usable group; `finish` chooses the lead |
+| `groups` | `{ refs, reason }` for each usable group; `finish` chooses the lead. A ref is that of a finding, or the ID of a known finding |
 | `decisions` | `{ ref, document, quote, reason }` for each proposed decision; `finish` checks the quote |
 | `gaps` | As in the findings file |
 

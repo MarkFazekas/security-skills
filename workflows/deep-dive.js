@@ -130,7 +130,7 @@ const RATER_ANSWER = object({
     type: 'array',
     description: 'Only findings that belong together; leave out a finding that stands alone',
     items: object({
-      refs: { type: 'array', items: { type: 'string' }, description: 'References of two or more findings, the one whose fix covers the others first' },
+      refs: { type: 'array', items: { type: 'string' }, description: 'References of two or more findings, the one whose fix covers the others first; for a known finding its id' },
       reason: text('The shared cause, and the one change that fixes all of them'),
     }),
   },
@@ -541,11 +541,18 @@ They are in ${input.run_dir}/known/${id}.json. Read all of it, and give one resu
 
 phase('Severity')
 const open = findings.filter(finding => finding.status !== 'refuted')
+// Which known findings the search missed shows only in "finish". So the rater sees all that were
+// rechecked, for grouping alone, and "finish" puts a finding that was found again in its group once.
+const knownFiles = input.known.map(({ id }) => `${input.run_dir}/known/${id}.json`)
+const KNOWN_ID = /^F-[0-9a-f]{10}$/
+const knownCount = input.known.reduce((sum, { findings: count }) => sum + count, 0)
 let sameFix = []
-if (open.length) {
-  const answer = await ask('rater', 'rater', 'Severity', `Rate the severity of these ${open.length} findings about the repo at ${input.repo}.
+if (open.length || knownCount > 1) {
+  const answer = await ask('rater', 'rater', 'Severity', `${open.length ? `Rate the severity of these ${open.length} findings about the repo at ${input.repo}.
 
-The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref". Then group the findings that one change fixes.${dataTypes.length ? ' The types under "sensitive_data" count one step higher in damage, like those that the rules name.' : ''}
+The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref". Then group the findings that one change fixes.` : `The search of the repo at ${input.repo} left no open findings to rate. Group the known findings below that one change fixes.`}${dataTypes.length ? ' The types under "sensitive_data" count one step higher in damage, like those that the rules name.' : ''}${knownFiles.length ? `
+
+Earlier assessments left known findings: ${knownFiles.join(' and ')}. Read them after rating. They get no rating, and they say nothing about the level of the others. Put a known finding, by its "id", into the group of the findings that the same change fixes; when it describes the same weakness as one of them, both belong in one group. Known findings that only share a fix with each other form a group too.` : ''}
 
 ${asData({
     map,
@@ -575,12 +582,13 @@ function canBeHardening({ status, refutation, severity }) {
 // that is not open, is a mistake, and its findings stay on their own.
 function usableGroups(answer) {
   if (!answer) {
-    if (open.length > 1) gaps.push({ phase: 'Severity', detail: `${open.length} findings are not grouped, because the rater gave no usable answer` })
+    const count = open.length + knownCount
+    if (count > 1) gaps.push({ phase: 'Severity', detail: `${count} findings are not grouped, because the rater gave no usable answer` })
     return []
   }
   const proposed = answer.groups.map(({ refs, reason }) => ({ refs: [...new Set(refs)], reason })).filter(({ refs }) => refs.length > 1)
   const named = proposed.flatMap(({ refs }) => refs)
-  const valid = ref => open.some(finding => finding.ref === ref) && named.indexOf(ref) === named.lastIndexOf(ref)
+  const valid = ref => (open.some(finding => finding.ref === ref) || (knownFiles.length > 0 && KNOWN_ID.test(ref))) && named.indexOf(ref) === named.lastIndexOf(ref)
   const usable = proposed.filter(({ refs }) => refs.every(valid))
   const invalid = proposed.length - usable.length
   if (invalid) gaps.push({ phase: 'Severity', detail: `the findings of ${invalid} of ${proposed.length} groups are not grouped, because the groups were contradictory or named unknown findings` })

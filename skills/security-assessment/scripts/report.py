@@ -32,6 +32,7 @@ RECHECKS = {"open": "Still open", "changed": "Changed", "not-checked": "Could no
 SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", None: "Not rated", "low": "Low", "info": "Info"}
 MINOR = ("low", "info")
 TITLE = 200  # characters of a title in a line
+SHORT_TITLE = 80  # where the finding is described above
 SHOWN_OUTPUT = 1_000  # characters of the output of a probe
 
 
@@ -128,7 +129,8 @@ def render(data):
         *([line for finding in accepted for line in accepted_lines(finding)] or ["None."]), "",
         "## Known findings", "",
         "Findings of earlier assessments. An agent of its own checked every open one again in the code after the search, "
-        "whose agents did not know them. Those that are still open are also in the sections above.", "",
+        "whose agents did not know them. Those that are still open are described in the sections above; what the recheck "
+        "said about them is `known.recheck.reason` in the findings file.", "",
         *([line for finding in by_history(ordered) for line in known_lines(finding)] or ["None."]), "",
         "## Refuted findings", "", *lines_of(refuted),
     ]
@@ -171,6 +173,9 @@ def known_lines(finding):
     head = (RECHECKS[recheck["result"]] + (", found again" if history["found_again"] else ", not found again") if recheck
             else f"{STATUSES[before['status']]} before ({plain(before['date'])}), reported again, now {STATUSES[finding['status']]}")
     title = finding["title"]
+    if recheck and recheck["result"] == "open":
+        return [f"- {code(finding['id'])} {head}, first seen {plain(finding['first_seen'])}: "
+                + plain(title[:SHORT_TITLE] + "..." * (len(title) > SHORT_TITLE))]
     lines = [f"- {code(finding['id'])} {head}, first seen {plain(finding['first_seen'])}, "
              f"{code(str(location['file']) + ':' + str(location['line']))}: " + plain(title[:TITLE] + "..." * (len(title) > TITLE)),
              "  - " + (f"Recheck: {plain(recheck['reason'])}" if recheck

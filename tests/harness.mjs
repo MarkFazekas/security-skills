@@ -96,8 +96,8 @@ export function makeRepo(t, { sample, files = {} }) {
  *
  * `agents` maps an agent name (a file in agents/) to its scripted answer: a value, or a
  * function of { prompt, label, inventory, share, known, call }, where `share` holds the items of the
- * share files that a finder's prompt names, `known` the findings of the file that the prompt of a
- * known-finding checker names, and `call` counts that agent's calls from 0. null
+ * share files that a finder's prompt names, `known` the findings of the known-finding files that a
+ * prompt names, and `call` counts that agent's calls from 0. null
  * stands for an agent that died; a thrown Error for a failed call, while a failed assertion fails the test. The mapper and the rater
  * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
  * `separate` starts Python for each script, like a user does.
@@ -154,8 +154,7 @@ function shareIn(prompt) {
 }
 
 function knownIn(prompt) {
-  const path = prompt.match(/\/\S*\/known\/[\w-]+\.json/)?.[0]
-  return path ? readJson(path).findings : []
+  return (prompt.match(/\/\S*\/known\/[\w-]+\.json/g) ?? []).flatMap(path => readJson(path).findings)
 }
 
 /** Runs a workflow script under the limits of the real runtime: no imports, files, clock or randomness. */

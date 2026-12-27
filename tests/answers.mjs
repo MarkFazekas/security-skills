@@ -44,13 +44,14 @@ export const rates = (level, reason = 'Anyone can reach it.') => ({ prompt }) =>
 
 /**
  * A rater that knows the findings by title: `levels` maps a title to its level, `hardening` lists
- * titles, and `groups` lists arrays of titles. A title that no finding has is passed on as it is.
+ * titles, and `groups` lists arrays of titles, those of known findings included. A title that no
+ * finding has is passed on as it is.
  */
-export const ratesByTitle = (levels, { groups = [], hardening = [] } = {}) => ({ prompt }) => {
-  const known = claims(prompt)
-  const ref = title => known.find(claim => claim.title === title)?.ref ?? title
+export const ratesByTitle = (levels, { groups = [], hardening = [] } = {}) => ({ prompt, known }) => {
+  const open = claims(prompt)
+  const ref = title => open.find(claim => claim.title === title)?.ref ?? known.find(finding => finding.title === title)?.id ?? title
   return {
-    ratings: known.filter(({ title }) => title in levels).map(claim => ({
+    ratings: open.filter(({ title }) => title in levels).map(claim => ({
       ref: claim.ref, level: levels[claim.title], reason: `${claim.title} reason.`, hardening: hardening.includes(claim.title),
     })),
     groups: groups.map(titles => ({ refs: titles.map(ref), reason: `One change fixes ${titles.join(' and ')}.` })),

@@ -273,6 +273,7 @@ def finish(run_dir, result_file=None, repo=None):
     documents = {file: "\n".join(map(cleaner.text, text.split("\n"))) for file, text in documents.items()}
     not_accepted = accept_decisions(result["decisions"] + earlier_decisions(built, record), built, ids, documents)
     set_deadlines(built, profile["settings"]["fix_deadline_days"])
+    groups, not_grouped = build_groups(result["groups"], built, ids)
     findings = {
         "format": report.FORMAT,
         "version": report.VERSION,
@@ -282,13 +283,13 @@ def finish(run_dir, result_file=None, repo=None):
         "created": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "mode": result["mode"],
         "findings": built,
-        "groups": build_groups(result["groups"], built, ids),
+        "groups": groups,
         "profile": profile,
         "scanners": checked["scanners"],
         "probes": {**checked["probes"], "runs": len(probe.records(run_dir)[0])},
         "map": result["map"],
         "coverage": build_coverage(result["finders"], assigned, listed),
-        "gaps": result["gaps"] + failed + lost + not_accepted,
+        "gaps": result["gaps"] + failed + lost + not_accepted + not_grouped,
     }
     write_json(run_dir / "findings.json", findings)
     (run_dir / "report.md").write_text(report.render(findings), encoding="utf-8")
@@ -535,17 +536,28 @@ def settle_with(finding, record, reason):
 
 
 def build_groups(proposed, findings, ids):
-    """The worst finding leads its group, so that the report shows it in full. In a tie the rater's order counts."""
+    """The groups, and the gaps for those that cannot be right.
+
+    The worst finding leads its group, so that the report shows it in full. In a tie the rater's order
+    counts. The rater names known findings by their ID, and a new one can turn out to be one of them:
+    then a group holds it once, and two groups that hold it contradict each other.
+    """
     by_id = {finding["id"]: finding for finding in findings}
-    groups = []
-    for group in proposed:
+    named = [list(dict.fromkeys(ids.get(ref, ref) for ref in group["refs"])) for group in proposed]
+    times = Counter(number for numbers in named for number in numbers)
+    groups, wrong = [], 0
+    for group, numbers in zip(proposed, named):
+        if any(number not in by_id or times[number] > 1 for number in numbers):
+            wrong += 1
+            continue
         # An accepted finding has a section of its own, and must not lead open ones there.
-        members = [by_id[ids[ref]] for ref in group["refs"] if not by_id[ids[ref]]["accepted_decision"] and by_id[ids[ref]]["status"] in known.OPEN]
+        members = [by_id[number] for number in numbers if not by_id[number]["accepted_decision"] and by_id[number]["status"] in known.OPEN]
         if len(members) < 2:
             continue
         lead, *others = sorted(members, key=report.rank)
         groups.append({"lead": lead["id"], "others": [other["id"] for other in others], "reason": group["reason"]})
-    return groups
+    return groups, [{"phase": "Severity", "detail": f"the findings of {wrong} of {len(proposed)} groups are not grouped, because "
+                     "the groups were contradictory or named unknown findings"}] if wrong else []
 
 
 def accept_decisions(proposed, findings, ids, documents):

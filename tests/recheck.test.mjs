@@ -120,3 +120,66 @@ test('many known findings are divided between a few checkers, and what does not 
   assert.equal(left.filter(f => f.severity.level === 'low').length, 5)
   assert.match(run.report, /Gap in phase Known findings: 10 of 130/)
 })
+
+test('a known finding that the search missed joins the group of the new one that the same change fixes', async t => {
+  const start = await first(t, { found: [claim('No audit log', 8, { cwe: 'CWE-778' })], change: old, rater: ratesByTitle({ 'No audit log': 'low' }) })
+  const [missed] = start.findings.findings
+  const found = [claim('Orders leave no trace', 7, { cwe: 'CWE-223' }), claim('Slow import', 1)]
+  const levels = { 'Orders leave no trace': 'medium', 'Slow import': 'medium' }
+  const groups = [['No audit log', 'Orders leave no trace']]
+  const go = (more, checker) => again(t, copy(t, start), { found, checker, rater: ratesByTitle(levels, { groups }), ...more })
+
+  const run = await go()
+  const { 'No audit log': known, 'Orders leave no trace': now } = byTitle(run)
+  assert.deepEqual(run.findings.groups, [{ lead: now.id, others: [known.id], reason: 'One change fixes No audit log and Orders leave no trace.' }])
+  assert.deepEqual([known.id, known.first_seen, known.severity.level, known.status, known.known.found_again],
+    [missed.id, '2026-01-10', 'low', 'likely', false])
+  assert.match(run.report, /^- Open findings: 3, in 2 groups/m)
+  // The search itself never hears of it.
+  for (const { agent, prompt } of run.calls) {
+    if (['finder', 'refuter', 'mapper'].includes(agent)) assert.ok(!prompt.includes(missed.id) && !prompt.includes('/known/'), agent)
+  }
+
+  await t.test('one that turned out to be fixed is in no group', async t => {
+    const fixed = { result: 'fixed', reason: 'It is logged.', file: 'app.py', line: 7, quoted_code: 'def order(number):' }
+    const run = await go({}, rechecks({ 'No audit log': fixed }))
+    assert.deepEqual([run.findings.groups, run.findings.gaps], [[], []])
+  })
+  await t.test('one that the search found after all is in the group once', async t => {
+    const run = await go({ found: [claim('No audit log', 8, { cwe: 'CWE-778' }), ...found], rater: request => {
+      const answer = ratesByTitle({ ...levels, 'No audit log': 'low' }, { groups })(request)
+      answer.groups[0].refs.push(missed.id)
+      return answer
+    } })
+    assert.deepEqual(run.findings.groups.map(group => group.others), [[missed.id]])
+  })
+  await t.test('groups that contradict each other once IDs are known are not applied', async t => {
+    const run = await go({ found: [claim('No audit log', 8, { cwe: 'CWE-778' }), ...found], rater: request => {
+      const answer = ratesByTitle({ ...levels, 'No audit log': 'low' }, { groups })(request)
+      answer.groups.push({ refs: [missed.id, request.prompt.match(/"ref": "(C\d+)",\s+"title": "Slow import"/)[1]], reason: 'x' })
+      return answer
+    } })
+    assert.deepEqual(run.findings.groups, [])
+    assert.match(run.report, /Gap in phase Severity: .*not grouped/)
+  })
+  await t.test('known findings are grouped with each other when the search finds nothing', async t => {
+    const two = await first(t, { found: [claim('A', 1), claim('B', 7)] })
+    const run = await again(t, two, { rater: ratesByTitle({}, { groups: [['A', 'B']] }) })
+    assert.equal(run.findings.groups.length, 1)
+  })
+  await t.test('an invented known finding is a gap', async t => {
+    const run = await go({ rater: ratesByTitle(levels, { groups: [['F-0123456789', 'Slow import']] }) })
+    assert.deepEqual(run.findings.groups, [])
+    assert.match(run.report, /Gap in phase Severity: .*not grouped/)
+  })
+})
+
+test('the section on known findings repeats nothing that stands above it', async t => {
+  const before = await first(t)
+  const line = async (repo, checker) => section((await again(t, { repo }, { checker })).report, 'Known findings').trim().split('\n').slice(2)
+  const open = await line(copy(t, before).repo, rechecks({ 'SQL injection in order': { reason: 'Nothing changed at all.' } }))
+  assert.equal(open.length, 1)
+  assert.match(open[0], /Still open, not found again.*SQL injection in order$/)
+  const unclear = await line(copy(t, before).repo, rechecks({ 'SQL injection in order': { result: 'not-checked', reason: 'It depends.' } }))
+  assert.match(unclear.join('\n'), /Recheck: It depends\./)
+})

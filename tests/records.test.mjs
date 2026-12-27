@@ -7,7 +7,7 @@ import { claims, ratesByTitle, rechecks } from './answers.mjs'
 import { readJson, script } from './harness.mjs'
 import { SQL, sql, regex, only, first, again } from './history.mjs'
 
-test('the search never learns about known findings, and only their checker is pointed to them', async t => {
+test('the search never learns about known findings, and only their checker and the rater are pointed to them', async t => {
   const before = await first(t, { found: [sql({ title: 'Marked title', cause: 'Marked cause' })] })
   const { id } = before.findings.findings[0]
   const run = await again(t, before, { finder: request => /-gap-/.test(request.label)
@@ -16,7 +16,7 @@ test('the search never learns about known findings, and only their checker is po
   for (const { agent, label, prompt } of run.calls) {
     assert.doesNotMatch(prompt, /Marked (title|cause)/, label)
     assert.ok(!prompt.includes(id), label)
-    assert.equal(/\/known\b/.test(prompt), agent === 'known-finding-checker', label)
+    assert.equal(/\/known\b/.test(prompt), ['known-finding-checker', 'rater'].includes(agent), label)
   }
   const order = run.calls.map(call => call.agent)
   assert.ok(order.indexOf('known-finding-checker') > order.lastIndexOf('finder'))
