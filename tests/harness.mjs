@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { DEFAULTS } from './answers.mjs'
 
 export const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SCRIPTS = join(ROOT, 'skills/security-assessment/scripts')
@@ -39,18 +40,22 @@ export function makeRepo(t, { sample, files = {} }) {
  *
  * `agents` maps an agent name (a file in agents/) to its scripted answer: a value, or a
  * function of { prompt, label, inventory, share, call }, where `share` is the content of the
- * share file that a finder's prompt names and `call` counts that agent's calls from 0. null stands for an agent that died; a thrown error for a failed call.
+ * share file that a finder's prompt names and `call` counts that agent's calls from 0. null
+ * stands for an agent that died; a thrown error for a failed call. The mapper and the rater
+ * have an ordinary answer by default (DEFAULTS in answers.mjs).
  */
 export async function assess(t, { sample, files, agents }) {
   const repo = makeRepo(t, { sample, files })
   const args = JSON.parse(script('assessment.py', ['prepare', repo], { cwd: repo }))
   const inventory = readJson(join(args.run_dir, 'inventory.json'))
   const calls = []
-  const result = await runWorkflow('deep-dive', args, fakeAgent(agents, inventory, calls))
-  writeFileSync(join(args.run_dir, 'workflow-result.json'), JSON.stringify(result))
-  script('assessment.py', ['finish', args.run_dir], { cwd: repo })
+  const result = await runWorkflow('deep-dive', args, fakeAgent({ ...DEFAULTS, ...agents }, inventory, calls))
+  // The Workflow tool leaves the result in a file of its own.
+  const resultFile = join(makeRepo(t, {}), 'output.json')
+  writeFileSync(resultFile, JSON.stringify({ result }))
+  script('assessment.py', ['finish', args.run_dir, resultFile], { cwd: repo })
   return {
-    repo, runDir: args.run_dir, args, inventory, calls,
+    repo, runDir: args.run_dir, resultFile, args, inventory, calls,
     findings: readJson(join(args.run_dir, 'findings.json')),
     report: readFileSync(join(args.run_dir, 'report.md'), 'utf8'),
   }

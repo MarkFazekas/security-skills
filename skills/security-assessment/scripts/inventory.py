@@ -23,30 +23,26 @@ from pathlib import Path
 from items_python import decode, python_items
 from items_text import general_items, javascript_items, markup_items, shell_script_items
 
-VERSION = 1
+VERSION = 2
 
-# The perspective whose finder checks each kind of item.
-PERSPECTIVE_BY_KIND = {
-    "endpoint": "authorization",
-    "database": "injection",
-    "dynamic-code": "injection",
-    "file": "injection",
-    "html-sink": "injection",
-    "http-client": "injection",
-    "parser": "injection",
-    "shell": "injection",
-    "regex": "resource-exhaustion",
-    "agent-tool": "ai",
-    "mcp-server": "ai",
-    "model-call": "ai",
-    "ci-workflow": "supply-chain",
-    "dependency-manifest": "supply-chain",
-    "docker": "supply-chain",
-    "hook": "supply-chain",
-    "instruction-file": "supply-chain",
-    "mcp-config": "supply-chain",
-    "skill": "supply-chain",
+# The perspectives that have to check each kind of item. An endpoint is where input enters,
+# so several of them start there.
+PERSPECTIVES_BY_KIND = {
+    "endpoint": ["authorization", "injection", "resource-exhaustion", "business-logic"],
+    **dict.fromkeys(("database", "dynamic-code", "file", "html-sink", "http-client", "parser", "shell"), ["injection"]),
+    "regex": ["resource-exhaustion"],
+    **dict.fromkeys(("agent-tool", "mcp-server", "model-call"), ["ai"]),
+    **dict.fromkeys(("ci-workflow", "dependency-manifest", "docker", "hook", "instruction-file", "mcp-config", "skill"),
+                    ["supply-chain"]),
 }
+
+# Test and sample code, by its path in lower case. It is listed and searched like other code, but last.
+TEST_CODE = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|specs?|e2e|cypress|fixtures|testdata|__fixtures__|mocks|__mocks__"
+    r"|examples?|samples|demos|benchmarks)/"
+    r"|(?:^|/)(?:test_[^/]*|conftest)\.py\Z|[^/]_(?:test|spec)\.[a-z]+\Z|\.(?:test|spec|stories|cy)\.[cm]?[jt]sx?\Z"
+)
+TEST_CLASS = re.compile(r"[a-z\d](?:Tests?|Spec|IT)\.(?:java|kt|kts|scala|groovy|cs|fs|vb|php|swift)\Z")
 
 # Reported as not read, except for Git's own data.
 SKIPPED_FOLDERS = {
@@ -298,16 +294,18 @@ def _with_ids(file, found):
             "kind": kind,
             "file": file,
             "line": line,
-            "perspective": PERSPECTIVE_BY_KIND[kind],
+            "perspectives": PERSPECTIVES_BY_KIND[kind],
+            "test_code": bool(TEST_CODE.search(file.lower()) or TEST_CLASS.search(file)),
         }
 
 
 def to_json(value, indent=""):
-    """JSON with one line for each innermost list or object, so that long lists stay readable in parts."""
+    """JSON with one line for each entry of a list, so that long lists stay readable in parts."""
     if not isinstance(value, (dict, list)) or not value:
         return json.dumps(value)
     inner = value.values() if isinstance(value, dict) else value
-    if indent and not any(isinstance(v, (dict, list)) for v in inner):
+    if indent and not any(isinstance(v, dict) or isinstance(v, list) and any(isinstance(w, (dict, list)) for w in v)
+                          for v in inner):
         return json.dumps(value)
     deeper = indent + "  "
     if isinstance(value, dict):

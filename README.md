@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive` with an inventory of the whole repo and one finder, for resource exhaustion. The report lists the inventory items of the other perspectives as unchecked. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill runs a `deep-dive`: it lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding and rates the severity of the rest. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -28,7 +28,18 @@ claude plugin install security-skills@security-skills
 /security-assessment path/to/repo
 ```
 
-The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. They describe unfixed weaknesses, so check them before you commit them to a public repo.
+The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. They describe unfixed weaknesses, so check them before you commit them to a public repo. Secret values and local paths are removed from them by code, on a best effort basis.
+
+The number of agents follows from the size of the repo and is shown before the workflow starts:
+
+| Agents | Number |
+|---|---|
+| Mapper | 1 |
+| Finders | 10, or up to 20 when a perspective has more than 150 items of application code |
+| Refuters | 1 for every 8 weaknesses, at most 8 |
+| Rater | 1 |
+
+So a run takes 11 to 20 agents in most repos and at most 30 in a large one. Whatever the limit leaves out is listed as unchecked.
 
 The agents read the plugin's reference files and the assessed repo. If either lies outside the folder you started Claude Code in, Claude Code may ask for permission to read it. Starting it with `--add-dir <folder>` avoids the question.
 
@@ -42,7 +53,7 @@ node --test tests/*.test.mjs
 
 This runs everything without a model or tokens, and needs only Node.js 20 or later and Python 3.9 or later. GitHub Actions runs it on every pull request, with Node.js 20 and Python 3.9. The tests run the real scripts and the real workflow script; `tests/harness.mjs` replaces only the agents, with scripted answers. They check the findings file and the report, not prompts or internals.
 
-A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`:
+A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`. `reports` answers for the first finder of resource exhaustion, `finders` for several finders by ID; the mapper and the rater have default answers:
 
 ```js
 const run = await assess(t, {
@@ -55,7 +66,8 @@ Code in `tests/samples` is deliberately vulnerable and is never run.
 
 ## Add a finder
 
-1. Add the perspective to `PERSPECTIVES` in `workflows/deep-dive.js`. `finders` sets how many independent finders search from it.
+1. Add the perspective to `PASSES` in `skills/security-assessment/scripts/shares.py`, with the number of independent finders, and its task to `PERSPECTIVES` in `workflows/deep-dive.js`.
 2. Write its guidance in `skills/security-assessment/references/perspectives/<perspective>.md`.
-3. For new inventory items, add rows to the tables in `skills/security-assessment/scripts/items_python.py` (syntax tree) and `items_text.py` (patterns for other languages, with bounded repeats only), or to `FILE_KINDS` in `inventory.py` for whole files. Map each new kind in `PERSPECTIVE_BY_KIND`.
-4. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.
+3. For new inventory items, add rows to the tables in `skills/security-assessment/scripts/items_python.py` (syntax tree) and `items_text.py` (patterns for other languages, with bounded repeats only), or to `FILE_KINDS` in `inventory.py` for whole files. Map each new kind in `PERSPECTIVES_BY_KIND`; an item can belong to several perspectives. When a new kind stands for a whole file or handler, add it to `WIDE_ITEM` in the workflow.
+4. When the CWEs of its weaknesses are missing in `KINDS` in the workflow, add them. IDs of findings depend on that table.
+5. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.

@@ -23,13 +23,13 @@ The repo is the path in the request, or else the root of the current repo. Run:
 python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/assessment.py" prepare "<repo>"
 ```
 
-It lists the inventory, makes a run folder under the repo's `docs/security/`, and prints the workflow arguments as JSON. `shares` holds the number of items by perspective. Give the command a timeout of 10 minutes; most repos take seconds.
+It lists the inventory, makes a run folder under the repo's `docs/security/`, divides the items between finders, and prints the workflow arguments as JSON. Give the command a timeout of 10 minutes; most repos take seconds.
 
 Done when you have that JSON. On an error, report it and stop.
 
 ## 2. Start the workflow
 
-Tell the user in one or two sentences: the repo, the number of inventory items and how many of them are for `resource-exhaustion`, the only perspective with a finder in this version, one finder plus one refuter for every eight findings, and the run folder.
+Tell the user in two or three sentences, from `size` in the JSON: the repo and the run folder, the number of inventory items and how many are in test or sample code, and that the run takes between `agents_at_least` and `agents_at_most` agents, `finders` of them finders. When `checks_not_assigned` is above 0, say how many checks the limit on finders leaves out, and that the report lists them.
 
 Call the Workflow tool with `name: "security-skills:deep-dive"` and `args` set to the printed JSON, passed as an object and complete. If the Workflow tool is not available, say that a deep-dive needs dynamic workflows, which can be turned on in `/config`, and stop.
 
@@ -37,14 +37,16 @@ The workflow runs in the background. Done when its completion message arrives wi
 
 ## 3. Write the output
 
-Save the returned object, complete and unchanged, as `workflow-result.json` in the run folder. If the completion message names a file that holds the result, copy the object from there with a command instead of retyping it. Then run:
+When the completion message names a file that holds the output of the workflow, give that file to the script:
 
 ```
-python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/assessment.py" finish "<run folder>"
+python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/assessment.py" finish "<run folder>" "<output file>"
 ```
 
-It writes `findings.json` and `report.md`. When it says findings are missing, save the result again.
+It writes `workflow-result.json`, `findings.json` and `report.md`, without secret values and local paths. When no file is named, save the returned object, complete and unchanged, as `workflow-result.json` in the run folder and leave out the second argument. When it says findings are missing, save the result again.
+
+Done when the command prints the paths of both files.
 
 ## 4. Answer
 
-Give the number of findings by status, the most important ones with file and line, the gaps from the report, and the paths of both files. Call a finding confirmed only when its status is `confirmed`. Few or no findings is not proof of safety; say what was left unchecked.
+Give the number of findings by severity and status, the most important ones with file and line, the gaps and the perspectives that were not searched, and the paths of both files. Say that redaction of secrets is best effort before the user shares them. Call a finding confirmed only when its status is `confirmed`. Few or no findings is not proof of safety; say what was left unchecked.

@@ -38,6 +38,14 @@ _Avoid_: Negative case, fixed version
 An agent that searches for weaknesses from one perspective, without seeing known findings.
 _Avoid_: Scanner, reviewer
 
+**Perspective**:
+The kind of weakness a finder looks for, such as authorization or resource exhaustion.
+_Avoid_: Category, dimension
+
+**Share**:
+The part of the inventory that one finder has to check.
+_Avoid_: Chunk, batch
+
 **Refutation**:
 An independent attempt to prove a reported weakness wrong before it reaches the report.
 _Avoid_: Voting, double check

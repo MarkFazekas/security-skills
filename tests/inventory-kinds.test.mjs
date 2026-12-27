@@ -12,7 +12,7 @@ function listsWhatIsMarked(name, files) {
     const inventory = JSON.parse(script('inventory.py', [makeRepo(t, { files })]))
     assert.deepEqual(inventory.not_read, [])
     assert.deepEqual(inventory.items.map(i => `${i.file}:${i.line} ${i.kind}`).sort(), expected.sort())
-    assert.ok(inventory.items.every(item => item.perspective))
+    assert.ok(inventory.items.every(item => item.perspectives.length && !item.test_code))
   })
 }
 

@@ -1,0 +1,67 @@
+"""Divides the inventory between finders, before the workflow starts.
+
+The number of finders follows from the number of items alone, so the user can approve it
+beforehand. What the limits cut is not hidden: `assessment.py finish` compares the shares
+with the inventory and lists the rest as unchecked.
+"""
+
+# How many independent finders look at everything from each perspective.
+PASSES = {
+    "authorization": 2,
+    "injection": 1,
+    "resource-exhaustion": 2,
+    "secrets": 1,
+    "ai": 2,
+    "supply-chain": 1,
+    "business-logic": 1,
+}
+SHARE = 150        # items that one finder can open and trace with care
+MAX_FINDERS = 20
+MAX_REFUTERS = 8
+REFUTATION_BATCH = 8  # places per refuter, until MAX_REFUTERS makes the batches larger
+
+
+def divide(items):
+    """Returns the finders as { id, perspective, pass, items }.
+
+    Test and sample code never adds a finder. It fills the room that application code
+    leaves, at the end of each share.
+    """
+    work = {}
+    for perspective in PASSES:
+        own = [item for item in items if perspective in item["perspectives"]]
+        work[perspective] = ([i for i in own if not i["test_code"]], [i for i in own if i["test_code"]])
+
+    parts = {(number, perspective): 1
+             for number in (1, 2) for perspective, passes in PASSES.items() if number <= passes}
+
+    def left(slot):
+        return len(work[slot[1]][0]) - parts[slot] * SHARE
+
+    # Every item once comes before any item twice, and the largest remainder goes first.
+    while sum(parts.values()) < MAX_FINDERS:
+        waiting = [slot for slot in parts if left(slot) > 0]
+        if not waiting:
+            break
+        parts[min(waiting, key=lambda slot: (slot[0], -left(slot)))] += 1
+
+    finders = []
+    for (number, perspective), count in parts.items():
+        application, tests = work[perspective]
+        if number == 2:
+            # The other way round: another order, and another part when the limit cuts.
+            application, tests = application[::-1], tests[::-1]
+        application = application[:count * SHARE]
+        start = 0
+        for part in range(count):
+            share = application[part * len(application) // count:(part + 1) * len(application) // count]
+            room = SHARE - len(share)
+            share = share + tests[start:start + room]
+            start += room
+            finders.append({
+                "id": f"{perspective}-{number}" + (chr(ord("a") + part) if count > 1 else ""),
+                "perspective": perspective,
+                "pass": number,
+                "items": share,
+            })
+    return finders

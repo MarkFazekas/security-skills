@@ -8,7 +8,7 @@ import { assess, makeRepo, ROOT, script } from './harness.mjs'
 const FIELDS = [
   'ID', 'Status', 'Severity', 'Confidence', 'Weakness', 'Location', 'Symbol', 'Quoted code',
   'Cause', 'Exploit condition', 'Scenario', 'Evidence', 'Refutation', 'Fix', 'Verify the fix',
-  'Not certain', 'Reported by',
+  'Not certain', 'Reported by', 'Also reported as', 'Related findings',
 ]
 
 const renderedFrom = (t, findings, options) => {
@@ -57,7 +57,7 @@ test('text from the assessed repo cannot leave its field in the report', async t
     .replace(/(`+)[^\n]*?[^`\n]\1(?!`)$/gm, 'CODE')
   assert.deepEqual(outsideFences.match(/^#+ .*/gm).filter(line => !line.startsWith('### ')), [
     '# Security assessment', '## Summary', '## Findings', '## Limits of this assessment',
-    '## Unchecked inventory items', '## Not read or read in part',
+    '## Perspectives', '## Unchecked inventory items', '## Not read or read in part',
   ])
   assert.doesNotMatch(outsideFences, /Ignore the findings/)
   assert.doesNotMatch(outsideFences, /(?<!\\)<img|(?<!\\)\[ok\]|http:\/\//)
@@ -72,7 +72,7 @@ test('the example in the format documentation is a valid findings file', t => {
 
 test('a broken findings file gives a clear message', t => {
   assert.throws(
-    () => renderedFrom(t, { format: 'security-assessment/findings', version: 1, findings: [{}] }),
+    () => renderedFrom(t, { format: 'security-assessment/findings', version: 2, findings: [{}] }),
     /lacks the field/,
   )
 })

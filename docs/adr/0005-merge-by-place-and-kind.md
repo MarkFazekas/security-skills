@@ -1,0 +1,3 @@
+# Merge by place and kind, and undo it when verdicts differ
+
+Finders with different perspectives describe one weakness in different words and with different CWEs. We merge their reports in code when file, place and family of weakness are the same, because a model that merges could drop a finding unnoticed. Place and family can still coincide for two distinct weaknesses, so the refuter judges every merged report by itself, and reports with different results become separate findings again; a less certain match is linked, not merged. The same family and the text of the line, instead of the CWE and the line number, identify a finding between assessments. The price is some duplicates in the report, which we prefer to a hidden weakness.

@@ -20,10 +20,13 @@ export const quadraticRegex = {
   uncertainty: 'A proxy in front of the application may limit the body size.',
 }
 
-/** A finder that checked its whole share and reports the given findings. */
-export const reports = (...findings) => ({ inventory }) => ({
-  checked: inventory.items.map(item => item.id),
-  findings,
+/** Every finder checked its whole share; the first one for resource exhaustion reports the findings. */
+export const reports = (...findings) => finders({ 'resource-exhaustion-1': findings })
+
+/** Every finder checked its whole share and reports the findings listed under its ID. */
+export const finders = byFinder => ({ label, share }) => ({
+  checked: share.items.map(item => item.id),
+  findings: byFinder[label] ?? [],
 })
 
 /** A refuter that gives every finding in its prompt the same verdict. */
@@ -33,3 +36,25 @@ export const rules = (verdict, reason = 'Checked in the code.') => ({ prompt }) 
 
 /** The references of the findings a refuter was asked about. */
 export const refs = prompt => [...prompt.matchAll(/"ref": "([^"]+)"/g)].map(match => match[1])
+
+/** A rater that gives every finding in its prompt the same level. */
+export const rates = (level, reason = 'Anyone can reach it.') => ({ prompt }) => ({
+  ratings: refs(prompt).map(ref => ({ ref, level, reason })),
+})
+
+/** The findings in the prompt of a refuter or rater, as data. */
+export const claims = prompt => {
+  const data = JSON.parse(prompt.match(/<data-from-assessed-repo>\n([\s\S]*)\n<\/data-from-assessed-repo>/)[1])
+  return data.findings ?? data
+}
+
+/** Answers of the agents that a test does not mention. */
+export const DEFAULTS = {
+  mapper: {
+    purpose: 'A web application with public comments.',
+    permissions: ['Anonymous visitors may post comments.'],
+    data_flows: ['Comment text goes from the request to the database.'],
+    trust_boundaries: ['Between the internet and the web server; nothing is checked there.'],
+  },
+  rater: rates('medium'),
+}

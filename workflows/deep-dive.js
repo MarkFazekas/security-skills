@@ -1,25 +1,67 @@
 export const meta = {
   name: 'deep-dive',
-  description: 'Search a whole application for weaknesses and try to refute each one. Started by the security-assessment skill',
+  description: 'Search a whole application for weaknesses, try to refute each one and rate its severity. Started by the security-assessment skill',
   phases: [
-    { title: 'Find', detail: 'one finder per perspective' },
+    { title: 'Map', detail: 'permissions, data flows and trust boundaries' },
+    { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
+    { title: 'Severity', detail: 'one agent rates all findings by fixed rules' },
   ],
 }
 
 // Arguments and result are described in docs/formats.md.
 
 const AGENTS = 'security-skills'
-const REFUTATION_BATCH = 8
+const MAP_ENTRIES = 40 // for each part of the map
+const MAP_ENTRY_LENGTH = 500
 
-// One entry per perspective. The key is also the name of its reference file and the
-// perspective that the inventory assigns to items.
+// The key is also the name of the reference file. How many finders there are for each
+// perspective is decided in shares.py, before the user approves the run.
 const PERSPECTIVES = {
-  'resource-exhaustion': {
-    finders: 1,
-    task: 'input that makes the application spend unbounded time, memory, storage or money: regexes that backtrack, missing limits, amplification',
-  },
+  authorization: 'who may do what: missing or wrong access checks, login, tokens and sessions',
+  injection: 'input that ends up in a query, command, template, page, URL, path or parser and changes what it does',
+  'resource-exhaustion': 'input that makes the application spend unbounded time, memory, storage or money: regexes that backtrack, missing limits, amplification',
+  secrets: 'secrets in code, weak or misused cryptography, and personal data that is exposed, logged, shared or kept without need',
+  ai: 'LLM features, agents, RAG and MCP servers: untrusted text that steers a model, model output that is trusted, tools with too many rights',
+  'supply-chain': 'the way from source to production and to the developer machine: CI/CD, dependencies, Docker, and the skills, hooks, MCP configuration and instruction files of AI assistants',
+  'business-logic': 'rules of the business that can be bypassed or abused, race conditions, and failures in operation that nobody would notice or recover from',
 }
+
+// The second finder of a perspective works the other way round and does not get the map,
+// so that a mistake in the map or a habit of the first finder does not mislead both.
+const APPROACHES = {
+  1: 'Work forwards: start where input enters the application and follow it to what it can cause.',
+  2: 'Work backwards: list the effects that would hurt most from your perspective, find the code that causes them, and trace back who can reach it and what stands in the way. Another finder covers the same perspective; build your own picture from the code.',
+}
+
+// Weaknesses of one kind can carry different CWE numbers, depending on who describes them.
+// A CWE that is not listed is a kind of its own.
+const KINDS = {
+  'access-control': [284, 285, 306, 425, 566, 639, 862, 863],
+  'excess-privilege': [250, 266, 269, 272, 276, 732],
+  authentication: [287, 288, 290, 294, 303, 304, 305, 307, 308, 521, 620, 640, 1390, 1391],
+  session: [384, 565, 613, 614, 1004, 1275],
+  'cross-origin': [346, 942, 1385],
+  'sql-injection': [89, 564, 943],
+  'command-injection': [77, 78, 88],
+  'code-injection': [94, 95, 96, 470, 1336],
+  xss: [79, 80, 83, 87],
+  'path-traversal': [22, 23, 24, 35, 36, 59, 73],
+  xxe: [611, 827],
+  'resource-exhaustion': [400, 404, 405, 407, 409, 674, 770, 772, 776, 789, 799, 834, 835, 920, 1050, 1333],
+  'hard-coded-secret': [259, 321, 540, 547, 798],
+  'data-exposure': [200, 201, 209, 215, 256, 312, 313, 359, 497, 522, 532, 538],
+  cryptography: [295, 296, 297, 311, 319, 323, 326, 327, 328, 329, 330, 331, 335, 338, 340, 347, 759, 760, 780, 916],
+  'prompt-injection': [1427],
+  'untrusted-component': [345, 353, 426, 427, 494, 506, 829, 1104, 1329, 1357, 1395],
+  race: [362, 366, 367],
+  'business-logic': [837, 840, 841],
+  logging: [223, 778],
+}
+const KIND_BY_CWE = new Map(Object.entries(KINDS).flatMap(([kind, cwes]) => cwes.map(cwe => [cwe, kind])))
+
+// Items that stand for a whole request handler or file. Two weaknesses there are often distinct.
+const WIDE_ITEM = /^(?:endpoint|ci-workflow|dependency-manifest|docker|hook|instruction-file|mcp-config|skill)-/
 
 const text = description => ({ type: 'string', description })
 const object = properties => ({
@@ -62,8 +104,27 @@ const REFUTER_ANSWER = object({
   },
 })
 
+const facts = description => ({ type: 'array', items: { type: 'string' }, description })
+const MAPPER_ANSWER = object({
+  purpose: text('What the application does, for whom, and how it is deployed, in one to three sentences'),
+  permissions: facts('One entry per role or credential: who it is, what it may do, where that is enforced'),
+  data_flows: facts('One entry per flow: where untrusted or sensitive data enters, where it goes, where it is stored or leaves'),
+  trust_boundaries: facts('One entry per boundary: what is on each side, and which check stands between them'),
+})
+
+const RATER_ANSWER = object({
+  ratings: {
+    type: 'array',
+    items: object({
+      ref: text('Reference of the finding'),
+      level: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'info'] },
+      reason: text('One or two sentences: who can reach it, what they need, what the damage is'),
+    }),
+  },
+})
+
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 2 || !input.repo || !input.shares) {
+if (input?.version !== 3 || !input.repo || !input.finders?.length || !input.refutation) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -86,46 +147,127 @@ async function ask(name, label, phase, prompt, schema) {
 const asData = value =>
   `<data-from-assessed-repo>\n${JSON.stringify(value, null, 2).replace(/</g, '\\u003c')}\n</data-from-assessed-repo>`
 
-function finderPrompt(perspective, items) {
-  return `Search the repo at ${input.repo} for this kind of weakness: ${PERSPECTIVES[perspective].task}.
+const EARLIER = `Leave ${input.repo}/docs/security unread: it can hold earlier assessments.`
 
-First read the guidance for your perspective: ${input.references_dir}/perspectives/${perspective}.md
-${items ? `Your share of the inventory is ${input.run_dir}/shares/${perspective}.json (${items} items, one per line). Read all of it, in parts when it is long. Check each item in the code, then search for weaknesses the inventory does not list.` : 'The inventory lists no items for your perspective. Search for weaknesses it does not list.'}
-The search is independent of earlier assessments: apart from that share, leave ${input.repo}/docs/security unread.`
+// ---------------------------------------------------------------- Map
+
+phase('Map')
+const map = usableMap(await ask('mapper', 'mapper', 'Map', `Map the application in the repo at ${input.repo}.
+
+The inventory of its security-relevant code is ${input.run_dir}/inventory.json, one item per line. Use it to find your way. Otherwise: ${EARLIER}`, MAPPER_ANSWER))
+
+function usableMap(answer) {
+  if (!answer) return null
+  let cut = 0
+  const part = entries => {
+    const filled = entries.map(entry => entry.trim()).filter(Boolean)
+    cut += Math.max(0, filled.length - MAP_ENTRIES) + filled.filter(entry => entry.length > MAP_ENTRY_LENGTH).length
+    return filled.slice(0, MAP_ENTRIES).map(entry => entry.slice(0, MAP_ENTRY_LENGTH))
+  }
+  const result = {
+    purpose: answer.purpose.slice(0, 2 * MAP_ENTRY_LENGTH),
+    permissions: part(answer.permissions),
+    data_flows: part(answer.data_flows),
+    trust_boundaries: part(answer.trust_boundaries),
+  }
+  const parts = ['permissions', 'data_flows', 'trust_boundaries']
+  const empty = parts.filter(name => !result[name].length)
+  if (empty.length) gaps.push({ phase: 'Map', detail: `the map is empty for ${empty.join(', ')}` })
+  if (cut) gaps.push({ phase: 'Map', detail: `${cut} entries of the map were shortened or left out` })
+  return empty.length === parts.length ? null : result
 }
 
-function refuterPrompt(batch) {
-  return `Try to refute each of these ${batch.length} findings about the repo at ${input.repo}. Give one verdict per "ref".
+// ---------------------------------------------------------------- Find
 
-${asData(batch.map(({ ref, claim }) => ({ ref, ...claim })))}`
+function finderPrompt(finder) {
+  const share = finder.items
+    ? `Your share of the inventory is ${input.run_dir}/shares/${finder.id}.json (${finder.items} items, one per line, test and sample code last). Read all of it. Check each item in the code from your perspective, in the order of the file, then search for weaknesses the inventory does not list.`
+    : 'The inventory lists no items for your perspective. Search for weaknesses it does not list.'
+  const shown = map && finder.pass === 1
+    ? `\n\nAnother agent made this map of the application. It is a claim like any other: use it to find your way, and check in the code whatever a finding depends on.\n\n${asData(map)}`
+    : ''
+  return `Search the repo at ${input.repo} from the perspective "${finder.perspective}": ${PERSPECTIVES[finder.perspective]}.
+
+First read the guidance for your perspective: ${input.references_dir}/perspectives/${finder.perspective}.md
+${share}
+${APPROACHES[finder.pass] ?? APPROACHES[1]}
+The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}`
 }
 
 phase('Find')
-for (const [perspective, items] of Object.entries(input.shares)) {
-  if (!PERSPECTIVES[perspective]) gaps.push({ phase: 'Find', detail: `no finder for perspective ${perspective}, ${items} items unchecked` })
+const finders = input.finders.filter(finder => PERSPECTIVES[finder.perspective])
+for (const finder of input.finders) {
+  if (!PERSPECTIVES[finder.perspective]) gaps.push({ phase: 'Find', detail: `${finder.id} has an unknown perspective, ${finder.items} items unchecked` })
 }
-const finders = Object.entries(PERSPECTIVES).flatMap(([perspective, { finders }]) =>
-  Array.from({ length: finders }, (_, i) => ({ id: `${perspective}-${i + 1}`, perspective })))
 
-// Every finding is needed before refutation, because it is refuted in batches.
+// Merging needs the findings of all finders.
 const searches = await parallel(finders.map(finder => async () => {
-  const items = input.shares[finder.perspective] ?? 0
-  const answer = await ask('finder', finder.id, 'Find', finderPrompt(finder.perspective, items), FINDER_ANSWER)
-  return { ...finder, completed: answer !== null, checked: answer?.checked ?? [], claims: answer?.findings ?? [] }
+  const answer = await ask('finder', finder.id, 'Find', finderPrompt(finder), FINDER_ANSWER)
+  const { checked = [], findings: claims = [] } = answer ?? {}
+  if (answer && finder.items && !checked.length) {
+    gaps.push({ phase: 'Find', detail: `${finder.id} checked none of its ${finder.items} items` })
+  }
+  return { ...finder, completed: answer !== null, checked, claims }
 }))
 
-const candidates = searches
-  .flatMap(search => search.claims.map(claim => ({ claim, reported_by: [search.id] })))
-  .map((candidate, i) => ({ ref: `C${i + 1}`, ...candidate }))
-log(`${candidates.length} findings go to refutation`)
+// ---------------------------------------------------------------- Merge
+
+const reports = searches
+  .flatMap(search => search.claims.map(claim => ({ claim: withKind(claim), finder: search.id })))
+  .map((report, i) => ({ ...report, order: i }))
+  .sort((a, b) => compare(a.claim.file, b.claim.file) || a.claim.line - b.claim.line || a.order - b.order)
+  .map((report, i) => ({ ...report, ref: `C${i + 1}` }))
+
+function withKind(claim) {
+  const file = claim.file.startsWith(`${input.repo}/`) ? claim.file.slice(input.repo.length + 1) : claim.file
+  const cwe = Number(claim.cwe.match(/CWE-(\d{1,5})/i)?.[1] ?? 0)
+  return {
+    ...claim,
+    file: file.replace(/^(?:\.\/)+/, ''),
+    kind: KIND_BY_CWE.get(cwe) ?? (cwe ? `cwe-${cwe}` : 'other'),
+    item_is_the_place: claim.item !== '' && !WIDE_ITEM.test(claim.item),
+  }
+}
+
+function compare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+// The same place and the same kind is the same weakness, unless one finder reported both:
+// it saw a difference. Everything less certain stays apart and is linked below.
+function sameWeakness(a, b) {
+  return a.finder !== b.finder
+    && a.claim.kind === b.claim.kind && a.claim.kind !== 'other'
+    && a.claim.file === b.claim.file
+    && (a.claim.line === b.claim.line || (a.claim.item_is_the_place && a.claim.item === b.claim.item))
+}
+
+const groups = []
+for (const report of reports) {
+  const group = groups.find(members => members.every(member => sameWeakness(member, report)))
+  if (group) group.push(report)
+  else groups.push([report])
+}
+log(`${reports.length} reports of ${groups.length} weaknesses go to refutation`)
+
+// ---------------------------------------------------------------- Refute
 
 phase('Refute')
-const batches = []
-for (let i = 0; i < candidates.length; i += REFUTATION_BATCH) batches.push(candidates.slice(i, i + REFUTATION_BATCH))
-const verdicts = (await parallel(batches.map((batch, i) => async () => {
-  const answer = await ask('refuter', `refuter-${i + 1}`, 'Refute', refuterPrompt(batch), REFUTER_ANSWER)
-  const asked = new Set(batch.map(candidate => candidate.ref))
-  return (answer?.verdicts ?? []).filter(verdict => asked.has(verdict.ref))
+const { batch, max_refuters: maxRefuters } = input.refutation
+const refuters = Math.min(Math.ceil(groups.length / batch), maxRefuters)
+const batches = Array.from({ length: refuters }, (_, i) => groups.slice(
+  Math.floor(i * groups.length / refuters), Math.floor((i + 1) * groups.length / refuters)).flat())
+
+const verdicts = (await parallel(batches.map((members, i) => async () => {
+  const label = `refuter-${i + 1}`
+  const answer = await ask('refuter', label, 'Refute', `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself.
+
+${asData(members.map(({ ref, claim: { kind, item_is_the_place, ...claim } }) => ({ ref, ...claim })))}`, REFUTER_ANSWER)
+  if (!answer) return []
+  const own = answer.verdicts.filter(verdict => members.some(member => member.ref === verdict.ref))
+  const missing = members.filter(member => !own.some(verdict => verdict.ref === member.ref)).length
+  if (missing) gaps.push({ phase: 'Refute', detail: `${label} gave no verdict on ${missing} of ${members.length} findings` })
+  return own
 }))).flat()
 
 // Only an explicit verdict refutes a finding. None, or contradicting ones, leave it unverified.
@@ -142,12 +284,74 @@ function judge(ref) {
   return { status: verdict, refutation: { result, reason } }
 }
 
+// Reports that were merged but got different results are not the same weakness after all:
+// each result becomes a finding of its own, so that one refuted report cannot take another along.
+const CAUTION = ['needs-manual-check', 'likely', 'confirmed', 'refuted']
+const CONFIDENCE = ['high', 'medium', 'low']
+const findings = groups.flatMap(group => {
+  const byResult = new Map()
+  for (const report of group) {
+    const judged = { ...report, ...judge(report.ref) }
+    const { result } = judged.refutation
+    byResult.set(result, [...(byResult.get(result) ?? []), judged])
+  }
+  return [...byResult.values()].map(members => {
+    const [main, ...others] = [...members].sort((a, b) =>
+      CONFIDENCE.indexOf(a.claim.confidence) - CONFIDENCE.indexOf(b.claim.confidence))
+    const { status, refutation } = [...members].sort((a, b) => CAUTION.indexOf(a.status) - CAUTION.indexOf(b.status))[0]
+    return {
+      ref: main.ref,
+      ...main.claim,
+      reported_by: members.map(member => member.finder).sort(),
+      other_reports: others.map(other => ({ ...other.claim, reported_by: other.finder })),
+      status,
+      refutation,
+      severity: null,
+    }
+  })
+})
+
+// In doubt two findings stay apart, and each names the other.
+function related(a, b) {
+  const same = field => a[field] !== '' && a[field] === b[field]
+  return a.ref !== b.ref && a.file === b.file
+    && (a.line === b.line || (a.kind === b.kind && (same('item') || same('symbol'))))
+}
+for (const finding of findings) {
+  finding.related = findings.filter(other => related(finding, other)).map(other => other.ref)
+}
+
+// ---------------------------------------------------------------- Severity
+
+phase('Severity')
+const open = findings.filter(finding => finding.status !== 'refuted')
+if (open.length) {
+  const answer = await ask('rater', 'rater', 'Severity', `Rate the severity of these ${open.length} findings about the repo at ${input.repo}.
+
+The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref".
+
+${asData({
+    map,
+    findings: open.map(({ ref, title, cwe, file, line, cause, exploit_condition, scenario, evidence, uncertainty, status, refutation }) =>
+      ({ ref, title, cwe, file, line, cause, exploit_condition, scenario, evidence, uncertainty, status, refutation: refutation.reason })),
+  })}`, RATER_ANSWER)
+  for (const finding of open) {
+    const own = (answer?.ratings ?? []).filter(rating => rating.ref === finding.ref)
+    if (new Set(own.map(rating => rating.level)).size === 1) {
+      finding.severity = { level: own[0].level, reason: own[0].reason }
+    }
+  }
+  const unrated = open.filter(finding => !finding.severity).length
+  if (answer && unrated) gaps.push({ phase: 'Severity', detail: `rater gave no clear rating for ${unrated} of ${open.length} findings` })
+}
+
 return {
-  version: 1,
+  version: 2,
   mode: 'deep-dive',
   repo: input.repo,
+  map,
   finders: searches.map(({ id, perspective, completed, checked }) => ({ id, perspective, completed, checked })),
-  finding_count: candidates.length,
-  findings: candidates.map(({ ref, claim, reported_by }) => ({ ...claim, reported_by, ...judge(ref) })),
+  finding_count: findings.length,
+  findings,
   gaps,
 }
