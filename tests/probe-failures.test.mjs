@@ -1,5 +1,6 @@
 // Probes that fail, are blocked, run out of attempts or need packages.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { cpSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -115,5 +116,71 @@ const server = net.createServer().listen(0, '127.0.0.1', () => net.connect(serve
     assert.equal(record.state, 'measured', JSON.stringify(record))
     assert.equal(record.output, `user ${user} localhost works\nPROBE confirms\n`)
     assert.deepEqual([record.limits.network, record.limits.files, record.limits.processes], ['not cut off', 'not protected', 'in reach'])
+  }
+})
+
+test('a package is accepted in every common form of a pin, and nothing else is', async t => {
+  const hash = `--hash=sha256:${'0'.repeat(64)}`
+  const files = {
+    'app.py': 'x = 1\n',
+    'requirements.txt': `pyjwt[crypto]==2.15.1 ; python_version >= "3.8" \\\n    ${hash}\nTyping_Extensions==4.1.0  # why\nrange>=1.0.0\nstar==1.*\n# old==1.0.0\n`,
+    'pyproject.toml': '[project]\ndependencies = ["zope.interface == 6.0", "sixth[a,b]==6.1; python_version>\'3\'"]\n[tool.poetry.dependencies]\nrich = "13.0.0"\nhttpx = { version = "==0.27.0", extras = ["http2"] }\nloose = "^2.0.0"\n',
+    'api/uv.lock': '[[package]]\nname = "flask"\nversion = "3.1.0"\nsource = { registry = "https://pypi.org/simple" }\n',
+    'api/poetry.lock': '[[package]]\nname = "werkzeug"\nversion = "3.0.1"\n',
+    'api/Pipfile.lock': JSON.stringify({ default: { jinja2: { hashes: [hash, hash, hash, hash], version: '==3.1.4' } } }),
+    'package.json': JSON.stringify({ dependencies: { exact: '1.0.0', ranged: '^4.0.0' } }),
+    'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/a/node_modules/@scope/deep': { version: '2.0.0-beta.1' } } }),
+    'web/pnpm-lock.yaml': "packages:\n\n  '@scope/pnpm@3.0.0(react@18.2.0)':\n    resolution: {}\n  /older@3.1.0:\n    resolution: {}\n",
+    'web/yarn.lock': 'yarned@^4.0.0, yarned@~4.0.1:\n  version "4.0.2"\n\n"@scope/berry@npm:^5.0.0":\n  version: 5.0.1\n',
+  }
+  const repo = makeRepo(t, { files })
+  const isolated = JSON.parse(script('assessment.py', ['prepare', repo, '--approved-agents', '99', '--probes', 'open-network']))
+  // A Python without pip, so that the stand-in for uv is asked and nothing is fetched.
+  const python = makeRepo(t, {})
+  execFileSync('python3', ['-m', 'venv', '--without-pip', python])
+  const programs = install(t, {})
+  const bin = programs.env.PATH.split(':')[0]
+  for (const name of ['uv', 'npm']) writeFileSync(join(bin, name), '#!/bin/sh\necho "$@" > "$HOME/arguments"\ncat constraints.txt >> "$HOME/arguments" 2>/dev/null || true\n', { mode: 0o755 })
+  // Like the stand-in of a version manager, which fails without the settings of the user.
+  const shims = makeRepo(t, {})
+  writeFileSync(join(shims, 'uv'), '#!/bin/sh\nexit 127\n', { mode: 0o755 })
+  programs.env.PATH = `${shims}:${programs.env.PATH}`
+  writeFileSync(join(bin, 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`, { mode: 0o755 })
+  const sources = {
+    python: 'import os\nprint(open(os.path.expanduser("~/arguments")).read())\nprint("PROBE confirms")\n',
+    node: 'import fs from "node:fs"\nconsole.log(fs.readFileSync(process.env.HOME + "/arguments", "utf8"))\nconsole.log("PROBE confirms")\n',
+  }
+  let runs = 0
+  const run = (language, ...packages) => JSON.parse(script('probe.py', ['run', isolated.run_dir, `C${1 + Math.floor(runs++ / 3)}`, '--repo', repo,
+    '--language', language, ...packages.flatMap(name => ['--install', name])], {
+    env: programs.env, input: sources[language], through: ['/bin/sh', '-c', 'mine=$1; shift 2; exec "$mine" "$@"', 'sh', join(python, 'bin/python')],
+  }))
+
+  const accepted = {
+    python: { given: ['pyjwt[crypto]==2.15.1', 'typing-extensions==4.1.0', 'Zope_Interface==6.0', 'sixth[a, b]==6.1', 'rich==13.0.0', 'httpx==0.27.0', 'Flask==3.1.0', 'werkzeug==3.0.1', `Jinja2 == 3.1.4 ; python_version > "3" ${hash}`],
+      passed: ['pyjwt[crypto]==2.15.1', 'typing-extensions==4.1.0', 'Zope_Interface==6.0', 'sixth[a,b]==6.1', 'rich==13.0.0', 'httpx==0.27.0', 'Flask==3.1.0', 'werkzeug==3.0.1', 'Jinja2==3.1.4'] },
+    node: { given: ['exact@1.0.0', '@scope/deep@2.0.0-beta.1', '@scope/pnpm@3.0.0', 'older@3.1.0', 'yarned@4.0.2', '@scope/berry@5.0.1'] },
+  }
+  for (const [language, { given, passed = given }] of Object.entries(accepted)) {
+    const record = run(language, ...given)
+    assert.equal(record.state, 'measured', JSON.stringify(record))
+    assert.ok(record.output.replace(/\s+/g, ' ').includes(passed.join(' ')), record.output)
+  }
+  const { output } = run('python', 'flask==3.1.0')
+  assert.match(output, /^werkzeug==3\.0\.1$/m) // what flask needs comes in the pinned version
+  assert.doesNotMatch(output, /--no-deps/)
+
+  const refused = {
+    python: { 'range==1.0.0': /pins no version/, 'star==1.0': /pins no version/, 'old==1.0.0': /pins no version/, 'loose==2.0.0': /pins no version/, 'flask==3.1.1': /pins 3\.1\.0\. Use that/,
+      'flask': /Accepted is name==version or name\[extra\]==version/, 'flask>=3.1.0': /Accepted is/, './repo': /Accepted is/, 'flask @ https://example.com/x.whl': /Accepted is/, '--index-url=https://example.com': /Accepted is/ },
+    node: { 'ranged@4.0.0': /pins no version/, 'exact@latest': /Accepted is/, 'https://example.com/x.tgz': /Accepted is/, 'exact@npm:other@1.0.0': /Accepted is/ },
+  }
+  for (const [language, cases] of Object.entries(refused)) {
+    for (const [name, problem] of Object.entries(cases)) {
+      const record = JSON.parse(script('probe.py', ['run', isolated.run_dir, `C${1 + Math.floor(runs++ / 3)}`, '--repo', repo, '--language', language,
+        `--install=${name}`], { env: programs.env, input: sources[language] }))
+      assert.equal(record.state, 'blocked', name)
+      assert.match(record.problem, problem, name)
+    }
   }
 })

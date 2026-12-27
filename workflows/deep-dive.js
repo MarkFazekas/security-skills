@@ -516,7 +516,7 @@ python3 -E "${runner}" run "${input.run_dir}" <ref> --repo "${input.repo}" --lan
 SCRIPT
 
 - Limits: ${seconds} seconds unless you set another number, ${memory_mb} MB, ${for_finding} runs for each finding and ${in_all} in all.
-- --install fetches a package into the disposable folder: name==version for Python, name@version for Node.js, exactly as the repo pins it. Repeat it for each package that the script imports.
+- --install fetches a package into the disposable folder: name==version or name[extra]==version for Python, name@version for Node.js, in the version that the repo pins. Repeat it for each package that the script imports; what these need comes along.
 - ${network === 'cut-off' ? 'The script has no network except localhost.' : 'This machine cannot cut the network off. The script must not open a connection to anything but localhost.'}
 ${EARLIER}
 

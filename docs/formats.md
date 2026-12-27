@@ -258,7 +258,7 @@ A probe is a small script that one agent, the prober, writes to measure a findin
 | Field | Meaning |
 |---|---|
 | `version`, `id`, `finding` | `1`, such as `C1-2`, and the reference of the finding in `workflow-result.json` |
-| `language`, `script`, `packages`, `command` | What ran. Packages come from the public registry, in the version that the repo pins, and their install scripts do not run |
+| `language`, `script`, `packages`, `command` | What ran. Packages come from the public registry, and their install scripts do not run. Each one has to be pinned to that version in a dependency file of the repo, a requirements file, `pyproject.toml`, `package.json` or a lock file; URLs, paths and ranges are refused, and `problem` names the accepted form. What a package needs comes along, for Python in the version that the repo pins, if any |
 | `state` | `measured`, `failed` (it ran, without a usable result) or `blocked` (it did not run); `problem` says why |
 | `verdict` | `confirms` or `disproves`, from the last line of the output, `PROBE confirms` or `PROBE disproves` |
 | `exit_code`, `seconds`, `output` | `output` is cut in the middle after 8,000 characters. It can quote the assessed repo |

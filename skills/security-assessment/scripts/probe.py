@@ -4,8 +4,8 @@
 Usage:
   python3 -E probe.py run RUN_DIR FINDING --language python|node [--install PACKAGE]... [--seconds N]
                           [--repo REPO] < SCRIPT
-      FINDING is the reference of a finding, such as C1. PACKAGE is name==version for Python and
-      name@version for Node.js, pinned like that in the repo
+      FINDING is the reference of a finding, such as C1. PACKAGE is name==version or
+      name[extra]==version for Python and name@version for Node.js, in the version that the repo pins
   python3 -E probe.py repeat RUN_DIR PROBE [--repo REPO]
       run a recorded probe, such as C1-1, in a new copy, print the result and record nothing
 
@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import inventory
+import pins
 import preflight
 import programs
 from redact import cleaner_for
@@ -39,10 +40,6 @@ MAX_OUTPUT = 8_000  # characters that are recorded
 COPY_BYTES = 20_000_000
 ISOLATE = Path(__file__).resolve().parent / "isolate.py"
 SCRIPTS = {"python": "probe.py", "node": "probe.mjs"}
-PACKAGES = {
-    "python": re.compile(r"([A-Za-z0-9][\w.-]{0,100})==(\d[\w.+!-]{0,50})"),
-    "node": re.compile(r"((?:@[a-z0-9][\w.-]{0,100}/)?[a-z0-9][\w.-]{0,100})@(\d+\.\d+\.\d+[\w.+-]{0,50})"),
-}
 # Files that often hold credentials. The copy goes without them.
 CREDENTIALS = re.compile(
     r"(?:^|/)(?:\.env(?:\.(?!example|sample|template|dist)[^/]*)?|\.npmrc|\.yarnrc(?:\.yml)?|\.pypirc|\.netrc|\.git-credentials|\.dockercfg"
@@ -144,31 +141,42 @@ def install(repo, files, language, packages, work, env, needs):
     """Fetches packages from the public registry into the disposable folder. Their own scripts do not run."""
     if not packages:
         return
-    texts = [Path(repo, file).read_text(encoding="utf-8", errors="replace") for file in files
-             if any(kind == "dependency-manifest" and pattern.search(file.lower()) for kind, pattern in inventory.FILE_KINDS)]
+    known = pins.pinned(language, {
+        file: Path(repo, file).read_text(encoding="utf-8", errors="replace") for file in files
+        if any(kind == "dependency-manifest" and pattern.search(file.lower()) for kind, pattern in inventory.FILE_KINDS)})
+    wanted = []
     for package in packages:
-        match = PACKAGES[language].fullmatch(package)
-        if not match:
-            raise Blocked(f"{package} is not a package with an exact version")
-        # The name, and shortly after it the version, as in every lock file.
-        pinned = re.compile(rf"(?:(?<![\w.@/-])|(?<=node_modules/)){re.escape(match[1])}(?![\w./-])[\s\S]{{0,200}}?(?<![\w.]){re.escape(match[2])}(?![\w.+-])",
-                            re.IGNORECASE)
-        if not any(pinned.search(text) for text in texts):
-            raise Blocked(f"{package} is not pinned in a dependency file of the repo")
+        parsed = pins.parse(language, package)
+        if not parsed:
+            raise Blocked(f"--install {package[:200]!r} is not a package with an exact version. Accepted is {pins.ACCEPTED[language]}. "
+                          "Correct the argument and run the script again")
+        name, extras, version = parsed
+        versions = known.get(pins.normal(language, name), set())
+        if version not in versions:
+            raise Blocked(f"{name} {version} is not pinned in a dependency file of the repo, which "
+                          + (f"pins {', '.join(sorted(versions)[:5])}. Use that version" if versions else "pins no version of it. Leave it out"))
+        wanted.append(f"{name}{extras}=={version}" if language == "python" else f"{name}@{version}")
     if language == "python":
-        options = ["install", "--no-deps", "--only-binary", ":all:", "--quiet", "--target", str(work / "python"), *packages]
-        uv = programs.find("uv", repo)
+        # What the packages need comes along, in the version that the repo pins when it pins one.
+        limits = work / "constraints.txt"
+        limits.write_text("".join(f"{name}=={next(iter(versions))}\n" for name, versions in sorted(known.items())
+                                  if len(versions) == 1 and pins.PLAIN_VERSION.fullmatch(next(iter(versions)))),
+                          encoding="utf-8")
+        options = ["install", "--only-binary", ":all:", "--quiet", "--constraint", str(limits), "--target", str(work / "python"), *wanted]
+        # A version manager can put a stand-in first on the PATH that works only with the user's settings.
+        uv = None if importlib.util.find_spec("pip") else next(
+            (path for path in programs.find_all("uv", repo) if start([path, "--version"], work, env, 20)[0].code == 0), None)
         if importlib.util.find_spec("pip"):
             command = [sys.executable, "-I", "-m", "pip", *options, "--no-input", "--disable-pip-version-check"]
         elif uv:
             command = [uv, "pip", *options, "--no-config", "--python", sys.executable]
         else:
-            raise Blocked("this Python has no pip, and uv is not installed")
+            raise Blocked("this Python has no pip, and no uv on the PATH works without the settings of the user")
     else:
         npm = programs.find("npm", repo)
         if not npm:
             raise Blocked("npm is not installed")
-        command = [npm, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--prefix", str(work), *packages]
+        command = [npm, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--prefix", str(work), *wanted]
     outcome, _ = start(command, work, env, INSTALL_SECONDS, network=True)
     if outcome.problem or outcome.code != 0:
         said = cleaner_for(repo).text(" ".join(outcome.stderr.replace(str(work), ".").split())[-300:])

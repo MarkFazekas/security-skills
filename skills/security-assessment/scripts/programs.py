@@ -32,13 +32,15 @@ def _folders(repo):
 
 
 @functools.lru_cache()
+def find_all(name, repo):
+    """The paths of an installed program, in the order of PATH. One that lies in the assessed repo does not count."""
+    paths = [shutil.which(name, path=folder) for folder in _folders(repo)]
+    return [path for path in paths if path and not Path(path).resolve().is_relative_to(repo)]
+
+
 def find(name, repo):
-    """The path of an installed program, or None. One that lies in the assessed repo does not count."""
-    for folder in _folders(repo):
-        path = shutil.which(name, path=folder)
-        if path and not Path(path).resolve().is_relative_to(repo):
-            return path
-    return None
+    """The first of them, or None."""
+    return next(iter(find_all(name, repo)), None)
 
 
 def environment(repo, **more):

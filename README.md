@@ -66,7 +66,7 @@ They work on a copy without the repo's own ignore files and scanner settings, wi
 
 A probe is a small script that measures whether a finding is real, such as how the time of a regex grows. Probes are off unless you ask for them ("with local probes"). One agent writes them after the refutation. They run on a disposable copy of the repo, with limits on time and memory and without your environment variables. The report lists what was measured apart from what was only read, and how to repeat it.
 
-Probes run code of the assessed repo on your machine. On Linux they are cut off from the network, from changing other files and from other processes, when the system allows it; elsewhere they are not, and you are asked first. **This is no sandbox:** the code can read what you can read. When you do not trust the repo, run the assessment in a container or virtual machine. Production and third-party systems are never tested, also not on request; only packages that the repo pins are fetched from the public registries. Details are in [docs/formats.md](docs/formats.md#probes).
+Probes run code of the assessed repo on your machine. On Linux they are cut off from the network, from changing other files and from other processes, when the system allows it; elsewhere they are not, and you are asked first. **This is no sandbox:** the code can read what you can read. When you do not trust the repo, run the assessment in a container or virtual machine. Production and third-party systems are never tested, also not on request; only packages that the repo pins, and what these need, are fetched from the public registries. Details are in [docs/formats.md](docs/formats.md#probes).
 
 ### Size
 
