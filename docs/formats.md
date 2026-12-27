@@ -7,10 +7,11 @@ Every assessment leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` 
 | `findings.json` | `assessment.py finish` | Source of truth: fixing agents and other tools |
 | `report.md` | `report.py`, from `findings.json` alone | Short overview for agents and people |
 | `inventory.json` | `inventory.py` | Evidence of what was listed |
-| `preflight.json` | `assessment.py prepare` | What became of the external scanners, and whether this folder is in the repo; input for `finish` |
+| `preflight.json` | `assessment.py prepare` | What became of the external scanners, whether probes may run, and whether this folder is in the repo; input for `finish` |
 | `leads.json` | `assessment.py prepare`, from the scanners | [Scanner leads](#scanner-leads) for the refuters; input for `finish` |
 | `profile.json` | `assessment.py prepare` | The settings that applied, and what the repo changed; input for `finish` |
 | `shares/<finder>.json`, `shares/<perspective>-rest-<n>.json` | `assessment.py prepare`, from the inventory | That finder, or a gap finder, and `finish` |
+| `probes/<probe>/` | `probe.py`, when probes are on | The script and `result.json` of each [probe](#probes); input for `finish` |
 | `known.json` | `assessment.py prepare`, from the earlier findings files | The known findings as this run saw them; input for `finish` |
 | `known/known-<n>.json` | `assessment.py prepare` | The known-finding checkers: the open ones, without severity or status |
 | `workflow-result.json` | `assessment.py finish`, a cleaned copy of what the workflow returned | Evidence; input for running `finish` again |
@@ -66,7 +67,8 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
       },
       "fix_deadline": "2026-02-09",
       "accepted_decision": null,
-      "advisories": []
+      "advisories": [],
+      "probe": null
     }
   ],
   "groups": [],
@@ -90,6 +92,7 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
       "problems": [], "settings_left_out": [".trivyignore"]
     }
   ],
+  "probes": { "on": false, "network": null, "runs": 0 },
   "map": {
     "purpose": "A web application with public comments.",
     "permissions": ["Anonymous visitors may post comments (comments.py:15)."],
@@ -126,7 +129,7 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
 | `location` | Path from the root of the repo, line, and the function, class or variable; `symbol` is empty when there is none |
 | `quoted_code` | The weak code. Secret values are to be replaced by `[redacted]` |
 | `anchor` | The text of the line that identifies the finding, with single spaces. Look for it when `location` is out of date |
-| `evidence.basis` | `read` in the code, or `measured` by a probe |
+| `evidence.basis` | `measured` by a probe, or `read` in the code: then every number in the finding is an estimate. Code sets it, whatever an agent says |
 | `status` | `confirmed`, `likely` or `needs-manual-check` for an open finding, `refuted`, or `fixed` for a known finding whose recheck showed the fix |
 | `confidence` | The finder's own: `high`, `medium` or `low` |
 | `severity` | `{ "level", "reason" }` by the [severity rules](../skills/security-assessment/references/severity.md); the level is `critical`, `high`, `medium`, `low` or `info`. `null` when refuted, or when the rater gave no clear rating |
@@ -142,6 +145,7 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
 | `fix_deadline` | `first_seen` plus the days that the profile gives for the severity, so that a new assessment does not move it. `null` when refuted, fixed, unrated or accepted, and when the profile sets no deadline |
 | `accepted_decision` | `{ "file", "line", "quote", "reason" }` of the decision that covers the finding, or `null`. The quote stands in the document at that line, which code has checked; that it covers the finding is a proposal of an agent, and `reason` explains it. Status and severity stay as they are |
 | `advisories` | `{ "id", "confirmed_by", "packages" }` for every advisory, such as a CVE, that the finding names. `confirmed_by` lists the scanners that reported it for this repo, `packages` for which package and version. With an empty `confirmed_by`, nobody looked it up: it comes from the memory of a model |
+| `probe` | What a probe measured, or `null`; see [Probes](#probes). A finding carried over from an earlier assessment can be `measured` with `null` here: the probe is in the folder of that run |
 
 **Merging.** Reports of different finders become one finding when they have the same `kind` and the same place: the same line, or the same inventory item. Items that stand for a whole request handler or file, such as `endpoint`, do not count as a place. In doubt reports stay separate findings that name each other in `related`: another kind on the same line, the same function or item, or two reports of one finder. A refuter judges every merged report by itself. When the results differ, the reports become separate findings again (ADR 0005).
 
@@ -166,7 +170,7 @@ When one place holds several findings, titles and IDs decide between them. In do
 | Field | Meaning |
 |---|---|
 | `found_again` | Whether the search of this run reported it too. When not, the finding is carried over with its earlier description and severity, and `other_reports` is empty |
-| `recheck` | `{ "result", "reason", "proof" }`, or `null` when it was not open before. The result is `open`, `changed` (the weakness is still there in another form), `fixed` or `not-checked` |
+| `recheck` | `{ "result", "reason", "proof" }`, or `null` when it was not open before. The result is `open`, `changed` (the weakness is still there in another form), `fixed`, `not-checked`, or `disproved` when a probe of this run showed that it never was one |
 | `recheck.proof` | For `fixed`: `{ "file", "line", "quote" }` of the code that prevents the weakness. Code has checked that it stands there |
 | `before` | `{ "status", "date", "reason" }` in the newest earlier file. A finding that was refuted before is reported again like any other, with the earlier reason here and in the report |
 
@@ -192,6 +196,8 @@ The report names up to ten places for each kind of unchecked item. When there ar
 
 `scanners` lists every external scanner that suits the repo. `status` is `used`, `failed`, `not-used` (installed, but the user did not choose it) or `missing`; `suggested` marks a missing one whose work no installed scanner does. `results` counts what it reported, before several scanners' results became one lead. `problems` are also in `gaps`. `settings_left_out` names files with which the repo would have changed what the scanner reports. A findings file without `scanners` did not record them.
 
+`probes` tells whether the user turned probes on, whether they had to be cut off from the `network` (`cut-off`) or the user accepted that they were not (`open`), and how many runs are recorded.
+
 `map` is what the mapping agent wrote about the application, or `null`. It is a claim, not evidence.
 
 `gaps` lists work that failed or came back empty, as `{ "phase", "detail" }`.
@@ -214,6 +220,7 @@ The order is by severity, then status. Unrated findings come after the medium on
 | `output` | Both places for the run folder, and how many earlier runs each holds |
 | `size` | As in the workflow arguments, without leads of scanners. They never raise `agents_at_most` |
 | `scanners` | `{ name, title, installed, suggested, reason, network, install }` for each scanner that suits the languages and lock files of the repo |
+| `probes` | With `--probes`: what this machine can cut off for a probe, as `isolation` |
 | `profile` | As in the findings file |
 
 `prepare` enforces the decisions: it stops when `--approved-agents` is missing or lower than `agents_at_most`, and when the repo is public or unknown and `--output` does not say where to write. The workflow refuses arguments without the approval, too.
@@ -241,6 +248,32 @@ Known findings are read from the chosen folder. An assessment outside the repo r
 - A scanner works on a copy of the files that the inventory reads, or of the lock files alone, without the settings of the repo that could hide something, and with comments such as `nosemgrep` turned off. It gets no tokens from the environment, 240 seconds, and at most 300 of its results are used. Files over 1 MB (lock files: 20 MB) are left out.
 - No scanner builds or installs a package. pip-audit therefore reads only `requirements.txt` files with exact versions, and OSV-Scanner and Trivy do not resolve what a lock file leaves open.
 - The secret that Gitleaks found is never read, only its place and rule.
+
+## Probes
+
+A probe is a small script that one agent, the prober, writes to measure a finding after the refutation. Probes are off unless `prepare` got `--probes`.
+
+`probe.py run` makes a new temporary folder with a copy of the repo in `repo/`, runs the script there, deletes the folder, and writes `probes/<finding>-<n>/result.json` next to the script:
+
+| Field | Meaning |
+|---|---|
+| `version`, `id`, `finding` | `1`, such as `C1-2`, and the reference of the finding in `workflow-result.json` |
+| `language`, `script`, `packages`, `command` | What ran. Packages come from the public registry, in the version that the repo pins, and their install scripts do not run |
+| `state` | `measured`, `failed` (it ran, without a usable result) or `blocked` (it did not run); `problem` says why |
+| `verdict` | `confirms` or `disproves`, from the last line of the output, `PROBE confirms` or `PROBE disproves` |
+| `exit_code`, `seconds`, `output` | `output` is cut in the middle after 8,000 characters. It can quote the assessed repo |
+| `limits` | The limits that really applied: time, memory of each process, size of a file, and whether network, other files and other processes were cut off. `null` for memory means not limited |
+| `files_left_out` | Files that were too large or too many for the copy. Files that usually hold credentials are never copied and not counted |
+
+**What counts.** `finish` lets a probe decide when the prober names a record that is `measured` with the verdict it reports, and all measured records of that finding agree. A confirmed finding gets the status `confirmed`; a disproved one gets `refuted`, whatever refuters or an earlier assessment said. `probe` of the finding is then `{ id, result, reason, command, language, packages, output, seconds, limits, folder }`, with `confirmed` or `disproved` as the result. Everything else leaves the finding as it was and is a gap with the phase `Probes`.
+
+**Limits.** 30 seconds (at most 120), 1 GB of memory for each process, 100 MB for a file, 3 runs for a finding and 24 in all. The script gets none of the user's environment variables.
+
+**What is cut off.** On Linux, `isolate.py` uses user namespaces, when the system allows them: no network but an own localhost, every file read-only except the temporary folder, and no access to other processes. On other systems, and in many containers, this is not possible. `prepare` then refuses probes until the user accepts `--probes open-network`; the prober is told to stay on localhost, and nothing enforces it. Fetching packages always uses the network.
+
+**What is not.** This is no sandbox for hostile code. A script, and the code of the repo that it calls, can read every file the user can read, and reach services through their socket files, such as Docker. Hostile code could also print a verdict itself. For a repo that is not trusted, run the whole assessment in a container or virtual machine.
+
+**Repeat.** `python3 -E probe.py repeat <run folder> <probe>` runs the recorded script in a new copy of the repo as it is now, prints the result and records nothing. A run folder outside the repo needs `--repo`.
 
 ## Organization profile, version 1
 
@@ -322,13 +355,13 @@ After the first refutation, the workflow searches again what nobody checked: the
 - Its findings are merged with the earlier ones, refuted, rated and grouped like them. Rating and grouping happen once, after the last round.
 - The workflow cannot read files. It compares the number of items with the IDs that came back, so an ID that is wrong but looks right can keep an item out of the gap search. `finish` compares the IDs themselves, so such an item is still listed as unchecked.
 
-## Workflow arguments, version 6
+## Workflow arguments, version 7
 
 `assessment.py prepare` prints them; the skill passes them on unchanged.
 
 | Field | Meaning |
 |---|---|
-| `version` | `6` |
+| `version` | `7` |
 | `approved_agents` | The most agents that the user agreed to |
 | `repo`, `run_dir`, `references_dir` | Absolute paths |
 | `finders` | `{ id, perspective, pass, items, test_items }` for each finder, with the number of items and how many of them are test or sample code. The items themselves are in the share files, so the arguments stay small in a large repo |
@@ -336,18 +369,20 @@ After the first refutation, the workflow searches again what nobody checked: the
 | `refutation` | `batch`: weaknesses for one refuter; `max_refuters`: beyond this number, the batches grow |
 | `gaps` | Limits of the gap search (`rounds`, `max_finders`, `max_refuters`, and `share`, the most items for one finder), `items`: the number of items by perspective and kind, and `rest`: the further shares, like `finders` |
 | `leads` | Number of scanner leads. Their text is only in the files |
+| `probes` | Path of the runner and the limits for the prober, or `null` when probes are off |
 | `known` | `{ id, findings }` for each known-finding checker, with the number of findings; empty when none is open |
 | `size` | For the user, before the run: number of items and checks, checks that no finder of the first round gets, finders of that round, open known findings, and the least and most agents |
 
-## Workflow result, version 4
+## Workflow result, version 5
 
 | Field | Meaning |
 |---|---|
-| `version`, `mode`, `repo` | `4`, `deep-dive`, and the path from the arguments (`.` in the cleaned file) |
+| `version`, `mode`, `repo` | `5`, `deep-dive`, and the path from the arguments (`.` in the cleaned file) |
 | `map` | As in the findings file |
 | `finders` | `{ id, perspective, round, shares, completed, checked }` for each finder; `round` is 0 for the first search, `shares` names its share files, `checked` holds item IDs |
 | `finding_count` | Lets `finish` notice a result that was cut on its way to the file |
 | `findings` | The finder's claim with `ref`, `kind`, `reported_by`, `other_reports`, `status`, `refutation`, `severity`, `hardening`, and `related` as references. `item_is_the_place` says whether the item may stand for the line |
+| `probes` | `{ ref, outcome, probe, reason }` for each finding that the prober worked on; `finish` compares it with the records |
 | `known` | `{ id, result, reason, file, line, symbol, quoted_code }` for each recheck; `finish` checks the quote of a fix |
 | `groups` | `{ refs, reason }` for each usable group; `finish` chooses the lead |
 | `decisions` | `{ ref, document, quote, reason }` for each proposed decision; `finish` checks the quote |

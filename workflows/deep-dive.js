@@ -6,6 +6,7 @@ export const meta = {
     { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
     { title: 'Gaps', detail: 'at most two more rounds over what nobody checked, with their own refutation' },
+    { title: 'Probes', detail: 'one agent measures findings with local scripts on a disposable copy, only when the user turned that on' },
     { title: 'Known findings', detail: 'separate agents look up every open finding of earlier assessments, if any' },
     { title: 'Severity', detail: 'one agent rates all findings by fixed rules and groups those with the same cause or fix' },
     { title: 'Decisions', detail: 'compare the findings with the decisions that the owner recorded, if any' },
@@ -150,6 +151,19 @@ const CHECKER_ANSWER = object({
   },
 })
 
+const PROBER_ANSWER = object({
+  probes: {
+    type: 'array',
+    description: 'Only findings that you ran something for, or wanted to; empty when no finding is suited',
+    items: object({
+      ref: text('Reference of the finding'),
+      outcome: { type: 'string', enum: ['confirms', 'disproves', 'inconclusive', 'blocked'] },
+      probe: text('ID of the probe that shows it, such as C1-1, or empty'),
+      reason: text('The measured numbers and what they mean, or what stood in the way'),
+    }),
+  },
+})
+
 const MATCHER_ANSWER = object({
   covered: {
     type: 'array',
@@ -164,7 +178,7 @@ const MATCHER_ANSWER = object({
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 6 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.known || !input.profile) {
+if (input?.version !== 7 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.known || !input.profile) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -484,6 +498,33 @@ for (const finding of findings) {
   finding.related = findings.filter(other => related(finding, other)).map(other => other.ref)
 }
 
+// ---------------------------------------------------------------- Probes
+
+// Off unless the user asked. The answers change nothing here: "finish" compares them with the
+// records of the runner, and only what was really measured decides about a finding.
+let probes = []
+const unsettled = findings.filter(finding => finding.status !== 'refuted')
+if (input.probes && unsettled.length) {
+  phase('Probes')
+  const { runner, for_finding, in_all, seconds, max_seconds, memory_mb, network } = input.probes
+  const answer = await ask('prober', 'prober', 'Probes', `Measure those of these ${unsettled.length} findings about the repo at ${input.repo} where running a small local script settles whether they are real.
+
+Run every script with this command, and nothing without it. The script comes through the standard input:
+
+python3 -E "${runner}" run "${input.run_dir}" <ref> --repo "${input.repo}" --language python|node [--seconds 1-${max_seconds}] [--install <package>] <<'SCRIPT'
+...
+SCRIPT
+
+- Limits: ${seconds} seconds unless you set another number, ${memory_mb} MB, ${for_finding} runs for each finding and ${in_all} in all.
+- --install fetches a package into the disposable folder: name==version for Python, name@version for Node.js, exactly as the repo pins it. Repeat it for each package that the script imports.
+- ${network === 'cut-off' ? 'The script has no network except localhost.' : 'This machine cannot cut the network off. The script must not open a connection to anything but localhost.'}
+${EARLIER}
+
+${asData(unsettled.map(({ ref, title, cwe, file, line, symbol, quoted_code, cause, exploit_condition, scenario, evidence, uncertainty, status, refutation }) =>
+    ({ ref, title, cwe, file, line, symbol, quoted_code, cause, exploit_condition, scenario, evidence, uncertainty, status, refutation: refutation.reason })))}`, PROBER_ANSWER)
+  probes = answer?.probes ?? []
+}
+
 // ---------------------------------------------------------------- Known findings
 
 // The search is over, so nobody can be led by them any more. Only their checkers read them: neither
@@ -569,13 +610,14 @@ ${asData({
 }
 
 return {
-  version: 4,
+  version: 5,
   mode: 'deep-dive',
   repo: input.repo,
   map,
   finders: searches.map(({ id, perspective, round, shares, completed, checked }) => ({ id, perspective, round, shares, completed, checked })),
   finding_count: findings.length,
   findings,
+  probes,
   known: rechecks,
   groups: sameFix,
   decisions,

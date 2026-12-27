@@ -5,6 +5,7 @@ the user. Whether the repo is public follows from its git remotes. In doubt it i
 the user is asked. Nothing here writes into the repo.
 """
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -90,3 +91,12 @@ def outside_folder(repo, base=None):
 
 def earlier_runs(folder):
     return sum(bool(known.RUN_FOLDER.fullmatch(name)) for name in os.listdir(folder)) if folder.is_dir() else 0
+
+
+def repo_of(run_dir, repo=None):
+    """The assessed repo of a run folder. Only a run folder outside the repo needs to be told."""
+    if json.loads((run_dir / "preflight.json").read_text(encoding="utf-8"))["in_repo"]:
+        return run_dir.parent.parent.parent
+    if repo is None or not Path(repo).is_dir():
+        raise ValueError("the run folder is outside the assessed repo: add --repo with the folder of the repo")
+    return Path(repo).resolve()

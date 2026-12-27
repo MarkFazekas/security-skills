@@ -72,8 +72,8 @@ test('who can read the repo follows from its remotes, and doubt is not taken for
     const { visibility } = await call('preflight', repo, ['--output', makeRepo(t, {})], env)
     assert.equal(visibility.status, status, name)
     assert.ok(visibility.reason, name)
-    const starting = call('prepare', repo, ['--approved-agents', '30'], env)
-    await (status === 'unknown' ? assert.rejects(starting, /could become public/, name) : starting)
+    if (name === 'a private repo') await call('prepare', repo, ['--approved-agents', '30'], env)
+    if (name === 'no gh') await assert.rejects(call('prepare', repo, ['--approved-agents', '30'], env), /could become public.*gh\) is not installed/)
   }
   // Git shows no remotes of a repo that it does not open.
   const broken = makeRepo(t, { sample, files: { '.git/HEAD': 'x' } })

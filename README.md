@@ -62,6 +62,12 @@ The assessment works without any scanner, and the report says which ones were mi
 
 They work on a copy without the repo's own ignore files and scanner settings, with a time limit. A result is only a lead that a finder checks in the code. An advisory that no scanner reported, such as a CVE that a model remembers, is marked as not looked up.
 
+### Probes
+
+A probe is a small script that measures whether a finding is real, such as how the time of a regex grows. Probes are off unless you ask for them ("with local probes"). One agent writes them after the refutation. They run on a disposable copy of the repo, with limits on time and memory and without your environment variables. The report lists what was measured apart from what was only read, and how to repeat it.
+
+Probes run code of the assessed repo on your machine. On Linux they are cut off from the network, from changing other files and from other processes, when the system allows it; elsewhere they are not, and you are asked first. **This is no sandbox:** the code can read what you can read. When you do not trust the repo, run the assessment in a container or virtual machine. Production and third-party systems are never tested, also not on request; only packages that the repo pins are fetched from the public registries. Details are in [docs/formats.md](docs/formats.md#probes).
+
 ### Size
 
 The number of agents follows from the size of the repo:
@@ -72,11 +78,12 @@ The number of agents follows from the size of the repo:
 | Finders | 10, or up to 20 when a perspective has more than 150 items of application code |
 | Refuters | 1 for every 8 weaknesses, at most 8 |
 | Gap search, only when something was left unchecked | up to 3 finders and 2 refuters in each of at most 2 rounds |
+| Prober | 1 when you turned probes on |
 | Known-finding checkers | 1 for every 12 open findings of earlier assessments, at most 4 |
 | Rater | 1 |
 | Decision matcher | 1 when the profile names a usable decision document |
 
-So a run takes 11 to 21 agents in most repos when the finders check everything, at most 41 in a large one, and up to 4 more for known findings. Whatever is still unchecked after that is listed.
+So a run takes 11 to 21 agents in most repos when the finders check everything, at most 41 in a large one, up to 4 more for known findings, and 1 more for probes. Whatever is still unchecked after that is listed.
 
 The agents read the plugin's reference files and the assessed repo. If either lies outside the folder you started Claude Code in, Claude Code may ask for permission to read it. Starting it with `--add-dir <folder>` avoids the question.
 
@@ -99,9 +106,9 @@ const run = await assess(t, {
 })
 ```
 
-`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
+`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
-Code in `tests/samples` is deliberately vulnerable and is never run.
+Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run it, on a copy with limits.
 
 ## Add a finder
 

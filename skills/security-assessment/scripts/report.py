@@ -26,11 +26,13 @@ STATUSES = {
     "fixed": "Fixed",
 }
 CLOSED = ("refuted", "fixed")
-RECHECKS = {"open": "Still open", "changed": "Changed", "not-checked": "Could not be checked", "fixed": "Fixed"}
+RECHECKS = {"open": "Still open", "changed": "Changed", "not-checked": "Could not be checked", "fixed": "Fixed",
+            "disproved": "Disproved by a probe"}
 # An unrated finding may be a serious one, so it stands before the low ones.
 SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", None: "Not rated", "low": "Low", "info": "Info"}
 MINOR = ("low", "info")
 TITLE = 200  # characters of a title in a line
+SHOWN_OUTPUT = 1_000  # characters of the output of a probe
 
 
 def render(data):
@@ -92,6 +94,8 @@ def render(data):
         *profile_section(data.get("profile"), accepted),
         "",
         *scanner_section(data.get("scanners")),
+        "",
+        *probe_section(data.get("probes"), ordered),
         "",
         "## Findings",
         "",
@@ -156,7 +160,8 @@ def known_summary(findings):
     checked = [finding["known"] for finding in findings if finding["known"] and finding["known"]["recheck"]]
     results = Counter(entry["recheck"]["result"] for entry in checked)
     return [f"- Open findings of earlier assessments: {len(checked)}" + (
-        ", now " + ", ".join(f"{name.lower()} {results[key]}" for key, name in RECHECKS.items())
+        ", now " + ", ".join(f"{name.lower()} {results[key]}" for key, name in RECHECKS.items()
+                             if key != "disproved" or results[key])
         + f"; the search found {sum(entry['found_again'] for entry in checked)} of them again" if checked else "")]
 
 
@@ -225,6 +230,36 @@ def scanner_section(scanners):
     return lines
 
 
+def probe_section(probes, findings):
+    """What was measured, apart from what was only read, and how to measure it again."""
+    lines = ["## Probes", ""]
+    if probes is None:
+        return [*lines, "Not recorded in the findings file."]
+    if not probes["on"]:
+        return [*lines, "Off, so no code was run and nothing was measured. Every finding rests on reading the code, "
+                "and every number in it is an estimate."]
+    measured = [finding for finding in findings if finding.get("probe")]
+    lines += [f"On: {number(probes['runs'], 'run')} on disposable copies. {number(len(measured), 'finding')} "
+              f"{'was' if len(measured) == 1 else 'were'} measured, as listed here. The others rest on reading the code, "
+              "and every number in them is an estimate. Probes that failed or were blocked changed nothing; they are named under the limits.", "",
+              "To repeat one, use `probe.py` in the scripts of the `security-assessment` skill: "
+              "`python3 -E probe.py repeat <run folder> <probe>`, with `--repo <repo>` when the run folder is outside the repo. "
+              "It runs the recorded script in a new copy. Read the script first.", ""]
+    for finding in measured:
+        probe, limits = finding["probe"], finding["probe"]["limits"]
+        allowed = [f"{limits['seconds']} s", *([f"{limits['memory_mb']} MB for each process"] if limits["memory_mb"] else ["memory not limited"]),
+                   f"network {limits['network']}", f"files {limits['files']}", f"other processes {limits['processes']}"]
+        lines += [
+            f"- {code(probe['id'])} {plain(probe['result'])} {code(finding['id'])}: {plain(probe['reason'])}",
+            f"  - Script: {code(probe['folder'])} in the run folder, run with {code(probe['command'])}"
+            + (f" and {', '.join(map(code, probe['packages']))}" if probe["packages"] else ""),
+            f"  - Took {probe['seconds']} s. Limits: {plain(', '.join(allowed))}",
+            "  - Output, data from the assessed repo\n\n" + "\n".join("  " + line for line in block(probe["output"][:SHOWN_OUTPUT]
+                + "\n[more in findings.json]" * (len(probe["output"]) > SHOWN_OUTPUT)).split("\n")),
+        ]
+    return lines
+
+
 def advisories_of(finding):
     """An advisory that no scanner reported comes from the memory of a model, which can be wrong."""
     return ", ".join(f"{code(entry['id'])} " + (
@@ -256,7 +291,8 @@ def finding_section(finding, notes, others):
     location, evidence, refutation = finding["location"], finding["evidence"], finding["refutation"]
     fields = [
         ("ID", code(finding["id"])),
-        ("Status", f"{STATUSES[finding['status']]} (evidence {plain(evidence['basis'])}, "
+        ("Status", f"{STATUSES[finding['status']]} (evidence {plain(evidence['basis'])}"
+                   + (f" by {code(finding['probe']['id'])}" if finding.get("probe") else "") + ", "
                    f"refutation {plain(refutation['result'])})"),
         ("Severity", SEVERITIES[level(finding)]),
         ("Fix deadline", plain(finding.get("fix_deadline") or "None")),

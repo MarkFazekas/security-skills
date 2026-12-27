@@ -2,11 +2,11 @@
 """Does the file work before and after the workflow, which cannot reach files itself.
 
 Usage:
-  python3 -E assessment.py preflight REPO [--output FOLDER] [--ignore-profile]
+  python3 -E assessment.py preflight REPO [--output FOLDER] [--probes] [--ignore-profile]
       print what the user decides about: size, scanners, and who could read a report in the
       repo. It writes nothing, starts no scanner and installs nothing
   python3 -E assessment.py prepare REPO --approved-agents N [--output repo|FOLDER]
-                                   [--scanners NAME,NAME] [--ignore-profile]
+                                   [--scanners NAME,NAME] [--probes [open-network]] [--ignore-profile]
       after the approval: run the chosen scanners, make a run folder with the inventory and
       the shares of the finders, print the arguments for the workflow
   python3 -E assessment.py finish RUN_DIR [RESULT_FILE] [--repo REPO]
@@ -30,6 +30,7 @@ from pathlib import Path
 import inventory
 import known
 import preflight
+import probe
 import programs
 import repo_profile
 import report
@@ -37,8 +38,8 @@ import scanners
 import shares
 from redact import cleaner_for
 
-ARGUMENTS_VERSION = 6
-RESULT_VERSION = 4
+ARGUMENTS_VERSION = 7
+RESULT_VERSION = 5
 SKILL = Path(__file__).resolve().parent.parent
 
 CLAIM_FIELDS = (
@@ -47,7 +48,7 @@ CLAIM_FIELDS = (
 )
 # Values that the workflow makes or that come from a fixed list. Only free text can hold a secret.
 FIXED_FIELDS = {"mode", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
-                "evidence_basis", "perspective", "phase", "shares"}
+                "evidence_basis", "outcome", "probe", "perspective", "phase", "shares"}
 
 
 def look(repo, ignore_profile):
@@ -63,7 +64,7 @@ def look(repo, ignore_profile):
     return listed, clean_profile(profile, listed, cleaner_for(repo)), files
 
 
-def check(repo, base=None, ignore_profile=False):
+def check(repo, base=None, ignore_profile=False, probing=False):
     """What the user decides about before the run."""
     repo = Path(repo).resolve()
     listed, profile, files = look(repo, ignore_profile)
@@ -77,13 +78,14 @@ def check(repo, base=None, ignore_profile=False):
             "in_repo": str(inside), "earlier_runs_in_repo": preflight.earlier_runs(inside),
             "outside": str(outside), "earlier_runs_outside": preflight.earlier_runs(outside),
         },
-        "size": size_of(listed["items"], finders, [], known.batches(record["findings"]), profile),
+        "size": size_of(listed["items"], finders, [], known.batches(record["findings"]), profile, probing),
         "scanners": scanners.survey(repo, files),
+        "probes": {"on": probing, "isolation": probe.isolation() if probing else None},
         "profile": profile,
     }
 
 
-def prepare(repo, approved, chosen=(), output=None, ignore_profile=False):
+def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probing=None):
     repo = Path(repo).resolve()
     listed, profile, files = look(repo, ignore_profile)
     folder = output_folder(repo, output)
@@ -96,11 +98,12 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False):
         if not any(entry["name"] == name and entry["installed"] for entry in suitable):
             raise ValueError(f"{name} is not a scanner that is installed and suits this repo; see preflight")
     finders = shares.divide(listed["items"])
-    most = size_of(listed["items"], finders, [], (to_check, left_out), profile)["agents_at_most"]
+    most = size_of(listed["items"], finders, [], (to_check, left_out), profile, probing)["agents_at_most"]
     if approved is None or approved < most:
         raise ValueError(f"this assessment can take {most} agents, and "
                          + ("nobody approved it" if approved is None else f"only {approved} were approved")
                          + f". Ask the user, then add --approved-agents {most}")
+    setting = probe_setting(probing)
     leads, results = scanners.run(repo, list(dict.fromkeys(chosen)), files, cleaner_for(repo))
     items = listed["items"] + leads
     finders = shares.divide(items)
@@ -115,7 +118,8 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False):
     write_json(run_dir / "leads.json", {"version": 1, "leads": leads})
     write_json(run_dir / "profile.json", profile)
     write_json(run_dir / "preflight.json", {
-        "version": 1, "in_repo": folder == in_repo, "scanners": [scanner_result(entry, results) for entry in suitable]})
+        "version": 1, "in_repo": folder == in_repo, "scanners": [scanner_result(entry, results) for entry in suitable],
+        "probes": setting})
     (run_dir / "shares").mkdir()
     for share in finders + rest:
         fields = ("id", "kind", "file", "line", "test_code", "lead")
@@ -142,12 +146,15 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False):
         },
         # Only numbers: what scanners and the known findings say never passes through the arguments.
         "leads": len(leads),
+        "probes": {"runner": str(SKILL / "scripts" / "probe.py"), "for_finding": probe.MAX_FOR_FINDING, "in_all": probe.MAX_PROBES,
+                   "seconds": probe.SECONDS, "max_seconds": probe.MAX_SECONDS, "memory_mb": probe.MEMORY_MB,
+                   "network": setting["network"]} if setting["on"] else None,
         "known": [{"id": f"known-{number}", "findings": len(batch)} for number, batch in enumerate(to_check, 1)],
-        "size": size_of(items, finders, rest, (to_check, left_out), profile),
+        "size": size_of(items, finders, rest, (to_check, left_out), profile, probing),
     }
 
 
-def size_of(items, finders, rest, batches, profile):
+def size_of(items, finders, rest, batches, profile, probing):
     """For the approval. Leads never add a finder, so the most agents are the same with and without scanners."""
     to_check, left_out = batches
     assigned = {(finder["perspective"], item["id"]) for finder in finders for item in finder["items"]}
@@ -165,8 +172,20 @@ def size_of(items, finders, rest, batches, profile):
         "known_findings": sum(map(len, to_check)) + len(left_out),
         # What the first round leaves out is certain to be searched afterwards.
         "agents_at_least": len(finders) + 1 + len(rest) + len(to_check),
-        "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + len(to_check) + 1 + matching,
+        "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + len(to_check) + 1 + matching + bool(probing),
     }
+
+
+def probe_setting(probing):
+    """Whether probes may run, and whether they need the network cut off. Only the user can do without that."""
+    if probing is None:
+        return {"on": False, "network": None}
+    if probing != "open-network":
+        got = probe.isolation()
+        if not got["network"]:
+            raise ValueError(f"this machine cannot cut probes off from the network ({got['problem']}), so a script could reach "
+                             "other systems. Ask the user, then leave probes out or add \"--probes open-network\"")
+    return {"on": True, "network": "open" if probing == "open-network" else "cut-off"}
 
 
 def scanner_result(entry, results):
@@ -213,18 +232,9 @@ def make_run_dir(output, name):
     raise ValueError(f"{output / name} exists already")
 
 
-def repo_of(run_dir, repo=None):
-    """The assessed repo of a run folder. Only a run folder outside the repo needs to be told."""
-    if read_json(run_dir / "preflight.json")["in_repo"]:
-        return run_dir.parent.parent.parent
-    if repo is None or not Path(repo).is_dir():
-        raise ValueError("the run folder is outside the assessed repo: add --repo with the folder of the repo")
-    return Path(repo).resolve()
-
-
 def finish(run_dir, result_file=None, repo=None):
     run_dir = Path(run_dir).resolve()
-    repo = repo_of(run_dir, repo)
+    repo = preflight.repo_of(run_dir, repo)
     checked = read_json(run_dir / "preflight.json")
     listed = read_json(run_dir / "inventory.json")
     leads = read_json(run_dir / "leads.json")["leads"]
@@ -257,6 +267,8 @@ def finish(run_dir, result_file=None, repo=None):
         finding["advisories"] = scanners.advisories_in(texts_of(finding), leads)
     failed = [{"phase": "Scanners", "detail": f"{entry['title']}: {problem}"}
               for entry in checked["scanners"] for problem in entry["problems"]]
+    # A measurement outranks what refuters and checkers read, so it comes after them.
+    failed += apply_probes(built, ids, result["probes"], run_dir)
     # The quotes were cleaned with the result, so they are compared with the cleaned lines of the documents.
     documents = {file: "\n".join(map(cleaner.text, text.split("\n"))) for file, text in documents.items()}
     not_accepted = accept_decisions(result["decisions"] + earlier_decisions(built, record), built, ids, documents)
@@ -273,6 +285,7 @@ def finish(run_dir, result_file=None, repo=None):
         "groups": build_groups(result["groups"], built, ids),
         "profile": profile,
         "scanners": checked["scanners"],
+        "probes": {**checked["probes"], "runs": len(probe.records(run_dir)[0])},
         "map": result["map"],
         "coverage": build_coverage(result["finders"], assigned, listed),
         "gaps": result["gaps"] + failed + lost + not_accepted,
@@ -415,6 +428,7 @@ def build_findings(reported, repo, items, day, source):
         "fix_deadline": None,
         "accepted_decision": None,
         "advisories": [],
+        "probe": None,
     } for finding in reported]
     return built, ids
 
@@ -465,13 +479,68 @@ def earlier_decisions(findings, record):
             for decision in [decisions.get(finding["id"])] if decision]
 
 
+def apply_probes(findings, ids, answers, run_dir):
+    """Lets a probe decide about a finding when its record shows a verdict, and returns the rest as gaps.
+
+    The prober says what a probe means. That it ran, ended within its limits and printed that verdict
+    comes from the record of the runner. Without all of this a finding stays as it was.
+    """
+    by_id = {finding["id"]: finding for finding in findings}
+    recorded, unusable = probe.records(run_dir)
+    gaps = [f"the record of probe {name} is not usable" for name in unusable]
+    for ref in dict.fromkeys([*(answer["ref"] for answer in answers), *(record["finding"] for record in recorded.values())]):
+        own = [answer for answer in answers if answer["ref"] == ref]
+        if ref not in ids:
+            gaps.append(f"a probe was run for {ref}, which is no finding")
+            continue
+        finding = by_id[ids[ref]]
+        runs = [record for record in recorded.values() if record["finding"] == ref]
+        measured = [record for record in runs if record["state"] == "measured"]
+        last = runs[-1]["problem"] if runs and runs[-1]["problem"] else None
+        answer = own[0] if len(own) == 1 else None
+        chosen = next((record for record in measured if answer and record["id"] == answer["probe"]), None)
+        if not answer:
+            problem = "the prober gave no clear answer"
+        elif answer["outcome"] not in ("confirms", "disproves"):
+            problem = f"{answer['outcome']}: {answer['reason']}" + (f" (last run: {last})" if last else "")
+        elif not chosen:
+            problem = "no run with a result stands behind the answer" + (f" (last run: {last})" if last else "")
+        elif {record["verdict"] for record in measured} != {answer["outcome"]}:
+            problem = "its runs, or the prober and the runs, contradict each other"
+        else:
+            settle_with(finding, chosen, answer["reason"])
+            continue
+        gaps.append(f"no measurement for {finding['id']}, which stays as it was: {problem}")
+    return [{"phase": "Probes", "detail": detail} for detail in gaps]
+
+
+def settle_with(finding, record, reason):
+    confirms = record["verdict"] == "confirms"
+    earlier = finding["refutation"]
+    finding["probe"] = {
+        "id": record["id"], "result": "confirmed" if confirms else "disproved", "reason": reason,
+        **{field: record[field] for field in ("command", "language", "packages", "output", "seconds", "limits")},
+        "folder": f"probes/{record['id']}",
+    }
+    finding["evidence"]["basis"] = "measured"
+    finding["hardening"] = False
+    finding["status"] = "confirmed" if confirms else "refuted"
+    finding["refutation"] = {
+        "result": "upheld" if confirms else "refuted",
+        "reason": f"Measured by probe {record['id']}: {reason} Before that, by reading ({earlier['result']}): {earlier['reason']}"}
+    if not confirms:
+        finding["severity"] = None
+        if finding["known"] and finding["known"]["recheck"]:
+            finding["known"]["recheck"] = {"result": "disproved", "reason": f"Measured by probe {record['id']}: {reason}", "proof": None}
+
+
 def build_groups(proposed, findings, ids):
     """The worst finding leads its group, so that the report shows it in full. In a tie the rater's order counts."""
     by_id = {finding["id"]: finding for finding in findings}
     groups = []
     for group in proposed:
         # An accepted finding has a section of its own, and must not lead open ones there.
-        members = [by_id[ids[ref]] for ref in group["refs"] if not by_id[ids[ref]]["accepted_decision"]]
+        members = [by_id[ids[ref]] for ref in group["refs"] if not by_id[ids[ref]]["accepted_decision"] and by_id[ids[ref]]["status"] in known.OPEN]
         if len(members) < 2:
             continue
         lead, *others = sorted(members, key=report.rank)
@@ -522,7 +591,8 @@ def claim_fields(claim):
     claim = {
         **claim,
         "location": {"file": claim["file"], "line": claim["line"], "symbol": claim["symbol"]},
-        "evidence": {"basis": claim["evidence_basis"], "text": claim["evidence"]},
+        # Finders only read. Whether something was measured is decided in apply_probes.
+        "evidence": {"basis": "read", "text": claim["evidence"]},
     }
     return {field: claim[field] for field in CLAIM_FIELDS}
 
@@ -614,6 +684,9 @@ def main():
     for command in (checking, preparing):
         command.add_argument("folder", metavar="REPO")
         command.add_argument("--ignore-profile", action="store_true", help=f"assess without {repo_profile.FILE}")
+    checking.add_argument("--probes", action="store_true", help="the user asked for local probes")
+    preparing.add_argument("--probes", nargs="?", const="on", choices=("on", "open-network"),
+                           help="run local probes; open-network when the user accepts that they are not cut off")
     checking.add_argument("--output", metavar="FOLDER", help="where assessments outside the repo are kept, "
                           f"by default ~/{preflight.OUTSIDE}")
     preparing.add_argument("--output", metavar="repo|FOLDER", help='"repo" for its docs/security, or a folder outside the repo')
@@ -626,10 +699,11 @@ def main():
     options = parser.parse_args()
     try:
         if options.command == "preflight":
-            answer = check(options.folder, options.output, options.ignore_profile)
+            answer = check(options.folder, options.output, options.ignore_profile, options.probes)
         elif options.command == "prepare":
             chosen = [name.strip() for name in options.scanners.split(",") if name.strip()]
-            answer = prepare(options.folder, options.approved_agents, chosen, options.output, options.ignore_profile)
+            answer = prepare(options.folder, options.approved_agents, chosen, options.output, options.ignore_profile,
+                             options.probes)
         else:
             answer = finish(options.folder, options.result, options.repo)
     except KeyError as error:
