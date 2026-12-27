@@ -1,0 +1,12 @@
+{
+  "name": "security-skills",
+  "description": "Organization-independent security skills for Claude Code",
+  "owner": { "name": "security-skills maintainers" },
+  "plugins": [
+    {
+      "name": "security-skills",
+      "source": "./",
+      "description": "Security assessment of code and applications, with evidence for every finding"
+    }
+  ]
+}
