@@ -27,6 +27,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import guidance
 import inventory
 import known
 import preflight
@@ -136,6 +137,7 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probin
         "repo": str(repo),
         "run_dir": str(run_dir),
         "references_dir": str(SKILL / "references"),
+        "guidance": guidance.for_code(sorted({item["file"] for item in listed["items"]}), files, guidance.reader(repo)),
         "approved_agents": approved,
         "finders": [counted(finder) for finder in finders],
         "profile": profile,

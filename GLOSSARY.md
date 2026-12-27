@@ -42,6 +42,14 @@ _Avoid_: Negative case, fixed version
 
 ### Running an assessment
 
+**Review**:
+A look at one target, such as a pull request or an endpoint, answered in the conversation without other agents.
+_Avoid_: Quick scan, mini assessment
+
+**Target**:
+What a review is about: a pull request, a branch, uncommitted changes, a commit, or named files.
+_Avoid_: Scope (alone), diff
+
 **Finder**:
 An agent that searches for weaknesses from one perspective, without seeing known findings.
 _Avoid_: Scanner, reviewer

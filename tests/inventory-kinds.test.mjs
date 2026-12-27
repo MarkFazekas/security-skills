@@ -2,14 +2,14 @@
 // names the kinds that line has to be listed under; no other line may be listed.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { makeRepo, script } from './harness.mjs'
+import { makeRepo, quickScript } from './harness.mjs'
 
 function listsWhatIsMarked(name, files) {
-  test(name, t => {
+  test(name, async t => {
     const expected = Object.entries(files).flatMap(([file, text]) =>
       text.split('\n').flatMap((line, i) =>
         (line.match(/«(.+)»/)?.[1].split(' ') ?? []).map(kind => `${file}:${i + 1} ${kind}`)))
-    const inventory = JSON.parse(script('inventory.py', [makeRepo(t, { files })]))
+    const inventory = JSON.parse(await quickScript('inventory.py', [makeRepo(t, { files })]))
     assert.deepEqual(inventory.not_read, [])
     assert.deepEqual(inventory.items.map(i => `${i.file}:${i.line} ${i.kind}`).sort(), expected.sort())
     assert.ok(inventory.items.every(item => item.perspectives.length && !item.test_code))
@@ -237,7 +237,7 @@ eval "$2" # «dynamic-code»
 <p>{{ note|safe }}</p> <!-- «html-sink» -->
 ` })
 
-test('files that are an item as a whole', t => {
+test('files that are an item as a whole', async t => {
   const kinds = {
     'ci-workflow': ['.github/workflows/ci.yml', 'actions/setup/action.yml'],
     docker: ['Dockerfile', 'api/Dockerfile.dev', 'docker-compose.yml'],
@@ -249,7 +249,7 @@ test('files that are an item as a whole', t => {
     'instruction-file': ['.github/prompts/review.prompt.md', 'CLAUDE.md', 'api/AGENTS.md', '.cursor/rules/style.mdc', '.github/copilot-instructions.md'],
   }
   const files = Object.fromEntries(Object.values(kinds).flat().map(file => [file, '{}\n']))
-  const { items } = JSON.parse(script('inventory.py', [makeRepo(t, { files: { ...files, 'README.md': 'x' } })]))
+  const { items } = JSON.parse(await quickScript('inventory.py', [makeRepo(t, { files: { ...files, 'README.md': 'x' } })]))
   const listed = Object.fromEntries(Object.keys(kinds).map(kind =>
     [kind, items.filter(item => item.kind === kind).map(item => item.file).sort()]))
   for (const names of Object.values(kinds)) names.sort()

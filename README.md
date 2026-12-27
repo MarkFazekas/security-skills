@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill has two modes. `toolchain` tells whether a repo, skill, plugin, hook or MCP configuration can be trusted [before you use it](#before-you-trust-something). A `deep-dive` looks at a whole application: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill has three modes. A `review`, the default, looks at one pull request, branch, change, file, endpoint or feature and [answers in the conversation](#review-a-change). `toolchain` tells whether a repo, skill, plugin, hook or MCP configuration can be trusted [before you use it](#before-you-trust-something). A `deep-dive` looks at a whole application: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. Reviews and finders get guidance for Python, FastAPI, Django, Flask, TypeScript, Node.js, Next.js and React, and only what fits the code. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -23,12 +23,26 @@ claude plugin install security-skills@security-skills
 
 ## Use
 
+The full name is `/security-skills:security-assessment`. It reports and recommends; it does not change your code.
+
+### Review a change
+
 ```
 /security-assessment
-/security-assessment path/to/repo
+/security-assessment PR 123
+/security-assessment POST /orders in the API
 ```
 
-The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. Before it starts, it shows the number of agents, the scanners that could help and where the report goes, and asks once. Nothing starts without that approval; a request that accepts the cost in words, such as "up to 40 agents are fine", counts as one.
+Without a target it takes the work in progress on your branch, or else the last commit, and says so. It looks at the changed code, what that calls and what calls it, tries to refute its own findings, and answers in the conversation with file and line, the fix, and what it did not check. It uses no other agents, runs none of your code and writes no file unless you ask. For a pull request on GitHub, Git fetches the commits when they are missing, without a checkout; `gh` helps when it is installed. See [the format](docs/formats.md#review-scope-version-1).
+
+### Assess a whole application
+
+```
+/security-assessment deep-dive
+/security-assessment deep-dive path/to/repo
+```
+
+Before it starts, it shows the number of agents, the scanners that could help and where the report goes, and asks once. Nothing starts without that approval; a request that accepts the cost in words, such as "up to 40 agents are fine", counts as one.
 
 It writes its files to `docs/security/` in the assessed repo. When the repo is public, or when it cannot tell, it asks first and offers a folder outside, by default under `~/security-assessments`. `findings.json` holds every finding complete; `report.md` is a short overview that leads to the fixes. They describe unfixed weaknesses, so check them before you share them. Secret values and local paths are removed from them by code, on a best effort basis.
 
@@ -118,7 +132,7 @@ const run = await assess(t, {
 })
 ```
 
-`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `trustCheck()` in the harness does the same for the toolchain mode; its hostile samples stand in strings, name only `example.com` or `.invalid`, and are written to temporary folders, so that opening this repo activates nothing. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
+`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `tests/review.test.mjs` runs the script of a review on small Git repos; the review itself is the work of a model, so no test covers it. `trustCheck()` in the harness does the same for the toolchain mode; its hostile samples stand in strings, name only `example.com` or `.invalid`, and are written to temporary folders, so that opening this repo activates nothing. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
 Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run it, on a copy with limits.
 
@@ -128,5 +142,6 @@ Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run
 2. Write its guidance in `skills/security-assessment/references/perspectives/<perspective>.md`.
 3. For new inventory items, add rows to the tables in `skills/security-assessment/scripts/items_python.py` (syntax tree) and `items_text.py` (patterns for other languages, with bounded repeats only), or to `FILE_KINDS` in `inventory.py` for whole files. Map each new kind in `PERSPECTIVES_BY_KIND`; an item can belong to several perspectives. When a new kind stands for a whole file or handler, add it to `WIDE_ITEM` in the workflow.
 4. Guidance that only some repos need goes into files of its own that the perspective file points to, like `references/ai/`.
-5. When the CWEs of its weaknesses are missing in `KINDS` in the workflow, add them. IDs of findings depend on that table.
-6. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.
+5. Guidance for a language or framework goes into `references/code/`, with a row in `guidance.py` that says how to recognise it. Reviews and finders then get it when it fits.
+6. When the CWEs of its weaknesses are missing in `KINDS` in the workflow, add them. IDs of findings depend on that table.
+7. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.

@@ -88,6 +88,7 @@ FILE_KINDS = [(kind, re.compile(rf"(?:^|/)(?:{pattern})\Z")) for kind, pattern i
      r"|\.windsurf/rules/.+|\.clinerules/.+|\.claude/rules/.+\.md|\.claude/output-styles/.+\.md|agents/[^/]+\.md"
      r"|\.github/copilot-instructions\.md|\.github/(?:instructions|prompts|agents)/.+\.md|llms(?:-full)?\.txt"),
 ]]
+WHOLE_FILE = {kind for kind, _ in FILE_KINDS}
 
 READERS = {
     "python": python_items,
@@ -124,7 +125,8 @@ FILE_SECONDS = 10
 TOTAL_SECONDS = 300
 
 
-def take_inventory(repo, excluded=()):
+def take_inventory(repo, excluded=(), only=None):
+    """Lists the items of a repo, or of the files in `only`, paths from the root of the repo."""
     repo = Path(repo).resolve()
     items, not_read, other_files = [], [], Counter()
     left_out = {path: {"path": path, "files": 0, "code_files": 0} for path in excluded}
@@ -132,7 +134,9 @@ def take_inventory(repo, excluded=()):
     deadline = time.monotonic() + TOTAL_SECONDS
 
     def skip(path, reason):
-        not_read.append({"path": path.relative_to(repo).as_posix(), "reason": reason})
+        name = path.relative_to(repo).as_posix()
+        if only is None or name in only or any(file.startswith(name + "/") for file in only):
+            not_read.append({"path": name, "reason": reason})
 
     def exclusion_of(path):
         file = path.relative_to(repo).as_posix()
@@ -154,6 +158,8 @@ def take_inventory(repo, excluded=()):
             for name in names:
                 path = folder / name
                 file = path.relative_to(repo).as_posix()
+                if only is not None and file not in only:
+                    continue
                 kinds = [kind for kind, pattern in FILE_KINDS if pattern.search(file.lower())]
                 language = LANGUAGE_BY_ENDING.get(path.suffix.lower())
                 exclusion = exclusion_of(path)

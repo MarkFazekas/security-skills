@@ -35,10 +35,7 @@ def visibility(repo):
     if not gh and any(names):
         unclear.append("the GitHub CLI (gh) is not installed")
     for name in dict.fromkeys(filter(None, names)) if gh else ():
-        # Its login comes from its own settings in the home folder. It runs outside the repo.
-        outcome = programs.run([gh, "repo", "view", f"github.com/{name}", "--json", "visibility", "--jq", ".visibility"], "/",
-                               programs.environment(repo, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", **_gh_login()), SECONDS)
-        seen = outcome.stdout.decode("utf-8", "replace").strip() if outcome.code == 0 and not outcome.problem else ""
+        seen = run_gh(repo, "repo", "view", f"github.com/{name}", "--json", "visibility", "--jq", ".visibility") or ""
         if seen == "PUBLIC":
             return answer("public", f"{name} on GitHub is public")
         if seen not in ("PRIVATE", "INTERNAL"):
@@ -48,8 +45,16 @@ def visibility(repo):
     return answer("unknown", "; ".join(unclear)) if unclear else answer("private", "every remote is a private repo on GitHub")
 
 
-def _gh_login():
-    return {name: os.environ[name] for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR") if name in os.environ}
+def run_gh(repo, *arguments):
+    """What the GitHub CLI prints, or None when it is not installed or fails."""
+    gh = programs.find("gh", repo)
+    if not gh:
+        return None
+    # Its login comes from its own settings in the home folder. It runs outside the repo.
+    login = {name: os.environ[name] for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR") if name in os.environ}
+    outcome = programs.run([gh, *arguments], "/", programs.environment(
+        repo, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", **login), SECONDS)
+    return outcome.stdout.decode("utf-8", "replace").strip() if outcome.code == 0 and not outcome.problem else None
 
 
 def _remotes(repo):

@@ -1,6 +1,6 @@
 # File formats
 
-A [toolchain check](#toolchain-check-version-1) writes files only on request. Every other assessment leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. It is in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
+A review writes no files, and its script prints the [review scope](#review-scope-version-1). A [toolchain check](#toolchain-check-version-1) writes files only on request. A deep-dive leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. It is in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
 
 | File | Written by | For |
 |---|---|---|
@@ -370,6 +370,7 @@ After the first refutation, the workflow searches again what nobody checked: the
 | `version` | `7` |
 | `approved_agents` | The most agents that the user agreed to |
 | `repo`, `run_dir`, `references_dir` | Absolute paths |
+| `guidance` | Reference files for the languages and frameworks of the repo, below `references_dir`, chosen by `guidance.py`. The finders of all perspectives except `ai` and `supply-chain` are led to them |
 | `finders` | `{ id, perspective, pass, items, test_items }` for each finder, with the number of items and how many of them are test or sample code. The items themselves are in the share files, so the arguments stay small in a large repo |
 | `profile` | As in the findings file |
 | `refutation` | `batch`: weaknesses for one refuter; `max_refuters`: beyond this number, the batches grow |
@@ -395,6 +396,35 @@ After the first refutation, the workflow searches again what nobody checked: the
 | `gaps` | As in the findings file |
 
 `finish` accepts the result itself, or the output file of the Workflow tool that holds it under `result`. It compares `checked` with the share files, not with the arguments: an ID counts only for a finder that had the item in its share, and a finder that is missing from the result is a gap.
+
+## Review scope, version 1
+
+`review.py REPO [target]` prints what a review is about. The target is `--pr NUMBER|URL`, `--branch NAME [--base NAME]`, `--uncommitted`, `--commit REF` or `--paths PATH ...`. Without one it takes the first that applies: the commits of the current branch that the main branch lacks, together with what is not committed; what is not committed; the last commit.
+
+```json
+{
+  "format": "security-assessment/review-scope", "version": 1, "repo": "/home/me/shop",
+  "target": { "kind": "pull-request", "name": "acme/shop#7", "base": "1f0c...", "head": "9b2e...", "why": "named in the request, compared with its merge base with main" },
+  "read_from": "commit 9b2e...",
+  "commands": { "diff": "git -C ... diff ...", "read": "git -C ... show 9b2e...:'<path>'", "search": "git -C ... grep ..." },
+  "references": ["/plugin/skills/security-assessment/references/ai-generated-code.md"],
+  "files": [
+    { "path": "app.py", "change": "modified", "lines": ["7-10"], "removed_after": [4], "test_code": false, "changed_items": ["8 endpoint"], "other_items": ["4 endpoint"] }
+  ],
+  "not_read": [], "notes": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `target` | `kind` is `pull-request`, `branch`, `uncommitted`, `commit` or `paths`; `why` says how it was chosen. `head` is `null` when the target is the files as they are in the folder. Title and description of a pull request are left out, because anyone can write them |
+| `read_from` | `folder`, or the commit whose files count because the folder holds others. `commands.read` and `commands.search` exist only then |
+| `references` | The guidance for this target: the patterns of AI-generated code, the severity rules, the perspectives of the kinds of items in its files, and its languages and frameworks. A framework counts when a dependency file next to the code or in a folder above it names it, or the code imports it |
+| `files[].lines` | Changed lines in the new version, `"7-10"` or `"7"`; `"1-"` is the whole file. `removed_after` holds the lines after which something was only removed |
+| `files[].changed_items` | [Inventory](#inventory-version-2) items on changed lines, as line and kind. An item that stands for a whole file counts with any change. `other_items` are the rest in that file |
+| `not_read`, `notes` | As in the inventory; what the reader should know about how the target was found |
+
+The commits of a pull request are fetched from GitHub when they are not in the repo. That adds objects to `.git`, and no branch, tag or file. Only the changed files of a commit are copied, to a temporary folder that is deleted at once. A pull request is found with `gh`, or without it when the repo can be read with Git alone; it is then compared with the main branch.
 
 ## Toolchain check, version 1
 

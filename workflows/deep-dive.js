@@ -31,6 +31,9 @@ const PERSPECTIVES = {
   'business-logic': 'rules of the business that can be bypassed or abused, race conditions, and failures in operation that nobody would notice or recover from',
 }
 
+// These look for weaknesses in the code of the application, so the guidance for its languages and frameworks fits them.
+const CODE_PERSPECTIVES = ['authorization', 'injection', 'resource-exhaustion', 'secrets', 'business-logic']
+
 // The second finder of a perspective works the other way round and does not get the map,
 // so that a mistake in the map or a habit of the first finder does not mislead both.
 const APPROACHES = {
@@ -269,10 +272,16 @@ function finderPrompt(finder) {
   return `Search the repo at ${input.repo} from the perspective "${finder.perspective}": ${PERSPECTIVES[finder.perspective]}.
 
 First read the guidance for your perspective: ${input.references_dir}/perspectives/${finder.perspective}.md
-Then read ${input.references_dir}/ai-generated-code.md: its patterns occur in every perspective. Report those that belong to yours.
+Then read ${input.references_dir}/ai-generated-code.md: its patterns occur in every perspective. Report those that belong to yours.${codeGuidance(finder)}
 ${shareNote(finder)}
 ${approachOf(finder)}
 The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}${excludedNote()}${finder.perspective === 'secrets' ? dataTypesNote() : ''}`
+}
+
+function codeGuidance({ perspective }) {
+  const files = CODE_PERSPECTIVES.includes(perspective) ? input.guidance ?? [] : []
+  if (!files.length) return ''
+  return `\nThe repo uses languages and frameworks with guidance of their own. Read the files that fit the code in your share: ${files.map(file => `${input.references_dir}/${file}`).join(' ')}`
 }
 
 function approachOf({ perspective, pass }) {
