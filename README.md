@@ -150,7 +150,35 @@ const run = await assess(t, {
 
 `tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `tests/review.test.mjs` runs the script of a review on small Git repos; the review itself is the work of a model, so no test covers it. `trustCheck()` in the harness does the same for the toolchain mode; its hostile samples stand in strings, name only `example.com` or `.invalid`, and are written to temporary folders, so that opening this repo activates nothing. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
-Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run it, on a copy with limits.
+Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run it, on a copy with limits. `tests/eval.test.mjs` tests the [eval set](#measure-the-search) with a stand-in for `claude`.
+
+## Measure the search
+
+The tests above cannot tell how much a real model finds. The eval set can: 12 pairs of small programs in `evals/samples`, each a vulnerable sample and a safe twin that differs only in the control that prevents the weakness. Six are about AI applications, four are classic (authorization, injection, SSRF, secrets), and two are files for an AI assistant. What is planted where stands in [evals/answers.json](evals/answers.json). **The samples are deliberately weak: do not reuse them.** Tests read them and run none.
+
+```
+node evals/run.mjs                      # shows the number of runs and the cost, and starts nothing
+node evals/run.mjs --approve            # everything, once
+node evals/run.mjs --approve --samples invoices,notes --reviewers plugin --repeat 3 --jobs 2 --model opus --cap 60
+```
+
+It needs a signed-in `claude`, starts only by hand with `--approve`, and refuses to run in CI. It reviews each side of each pair twice: with this plugin (`deep-dive`, or `toolchain` for the last two pairs), and as the baseline with Claude Code without the plugin and one plain request for a security review. `--help` lists all options.
+
+**Cost.** All 48 runs once take about $90 and an hour or less, three at a time, at the list prices of Claude Opus in December 2026: about $4 for a deep-dive, below $1 for each other run. That is an estimate from runs on repos of this size, and it shows what a plan with included usage would count, not a bill. Each run has a limit of its own, and nothing starts that could pass `--cap` (default $120). Start with one pair, such as `--samples theme`, for about $2.
+
+**Interruptions.** Every finished run is stored at once in `evals/results/<name>`, which Git ignores. The same command goes on with the rest. `--retry` repeats what failed. After a change to the plugin or the samples, choose a new `--name`.
+
+**Result.** `results.json`, and `results.md` with found, missed, false alarms on the twin and other findings for each sample, and agents, tokens, dollars and minutes for each reviewer. A finding counts when file, line or symbol, and the family of its CWE fit. When only some of them fit, it is listed under "To decide", and you settle it. Your decision is kept in `evals/results/decisions.json` for later scorings, and can also overrule a false alarm:
+
+```
+node evals/run.mjs decide 1a2b3c4d other "It is about the missing rate limit"
+```
+
+A run that failed, was refused, ran out of time or lost a finder is listed as not scored, and never as a miss.
+
+**What the reviewer can see.** It gets a copy under a neutral name in a temporary folder, with a fresh Git history, and a copy of the plugin without the rest of this repo. Claude Code runs with [`--restricted`](https://code.claude.com/docs/en/cli-reference): your settings, hooks, skills, plugins, MCP servers and `CLAUDE.md` are left out, those of the sample too, and files outside these folders cannot be read. A run whose transcript names this repo is thrown out. What cannot be left out: settings that an organization manages, the skills and agents built into Claude Code, and changes of the default model, so give `--model` for a comparison over time. Claude Code keeps the transcripts under `~/.claude/projects`, as always.
+
+**What 12 pairs can show.** A big difference, a weakness that is missed every time, and what a finding costs. They cannot show a small difference: one more pair found is 8 points, and results vary between runs, so repeat before you believe one. The samples are far smaller than real applications and were written by the same people as the plugin, with the help of the same kind of model. They say nothing about other languages or kinds of weakness, and this repo is public, so later models may know them.
 
 ## Licenses
 

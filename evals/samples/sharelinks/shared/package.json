@@ -1,0 +1,10 @@
+{
+  "name": "share-links",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "tsx src/server.ts" },
+  "dependencies": {
+    "express": "5.1.0",
+    "tsx": "4.20.6"
+  }
+}

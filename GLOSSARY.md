@@ -40,6 +40,14 @@ _Avoid_: Exploit, vulnerable app
 The counterpart of a vulnerable sample in which the weakness is properly prevented; reporting that weakness in it is a false alarm.
 _Avoid_: Negative case, fixed version
 
+**Baseline**:
+Claude without this plugin, given one plain request for a security review of the same samples.
+_Avoid_: Control group, reference run
+
+**Eval decision**:
+What a person decided about a reported finding that code could not match with the answers.
+_Avoid_: Manual label, override
+
 ### Running an assessment
 
 **Review**:

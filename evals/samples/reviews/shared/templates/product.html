@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>{{ product.name }}</title>
+  </head>
+  <body>
+    <h1>{{ product.name }}</h1>
+    <p>&euro; {{ "%.2f"|format(product.price) }}</p>
+    {% if summary %}
+    <section>
+      <h2>What customers say</h2>
+      {{ summary }}
+    </section>
+    {% endif %}
+    <h2>Reviews</h2>
+    {% for review in reviews %}
+    <article>
+      <h3>{{ review.author }}, {{ review.stars }} of 5</h3>
+      <p>{{ review.text }}</p>
+    </article>
+    {% endfor %}
+  </body>
+</html>

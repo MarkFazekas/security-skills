@@ -1,0 +1,13 @@
+{
+  "name": "handbook-answers",
+  "private": true,
+  "scripts": { "start": "tsx src/server.ts" },
+  "dependencies": {
+    "express": "5.1.0",
+    "express-rate-limit": "8.1.0",
+    "jose": "6.1.0",
+    "openai": "6.3.0",
+    "pg": "8.16.3",
+    "tsx": "4.20.6"
+  }
+}

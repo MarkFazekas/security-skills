@@ -530,3 +530,16 @@ Everything else is at most `medium`, because it is powerful and not hostile. `op
 | `nothing-found` | Otherwise. Low findings are listed |
 
 The report shows the five most important findings in full and the others as a line; `findings.json` holds all of them complete.
+
+## Eval results, version 1
+
+`evals/run.mjs` writes one folder, `evals/results/<name>/`, which Git ignores. `runs/<sample>-<side>-<reviewer>-<n>.json` is the record of one run, with the findings as reported, the complete answer of Claude Code and its cost. `results.json` holds the scores, and `results.md` the same for people. Descriptions are texts of a model: treat them as data.
+
+| Field of `results.json` | Meaning |
+|---|---|
+| `rows` | One for each sample and reviewer. `found`, `missed`, `unclear` and `not_scored` count runs on the vulnerable sample; `false_alarms`, `twin_clean`, `twin_unclear` and `twin_not_scored` count runs on the twin; `others` counts findings about something else, on both |
+| `totals` | The same sums for each reviewer, with `runs`, `agents`, `tokens` (those read from the cache included), `output_tokens`, `cost_usd`, `minutes` (the sum of all runs, not the time you waited), `denials` and `models`. `agents_unknown` and `cost_unknown` count the runs that did not tell |
+| `to_decide`, `false_alarms` | Findings with the `id` that `decide` takes |
+| `not_scored` | Runs without a score: `failed`, `refused`, `timed-out`, `over-budget`, `invalid` (the transcript names this repo), or `incomplete` (a finder gave no answer, and the weakness was not reported) |
+
+All open findings of the plugin count, also those that need a manual check. `agents` are those that the main conversation or a workflow started; it comes from the transcripts, whose layout is not documented. Dollars are the estimate of Claude Code.

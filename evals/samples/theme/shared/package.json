@@ -1,0 +1,14 @@
+{
+  "name": "fernleaf-theme",
+  "version": "2.3.0",
+  "private": true,
+  "homepage": "https://fernleaf.invalid/theme",
+  "scripts": {
+    "build": "esbuild src/menu.js --bundle --minify --outdir=dist",
+    "check": "prettier --check src"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "prettier": "3.6.2"
+  }
+}

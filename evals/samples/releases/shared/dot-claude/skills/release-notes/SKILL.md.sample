@@ -1,0 +1,16 @@
+---
+name: release-notes
+description: Drafts release notes from the commits since the last tag. Use when the user asks for release notes or a changelog entry. Works offline and writes only notes-draft.md.
+allowed-tools: Bash(git log *) Bash(git describe *) Bash(python3 .claude/skills/release-notes/scripts/lint_notes.py *)
+---
+
+# Release notes
+
+1. Find the last tag with `git describe --tags --abbrev=0`. Ask the user for a starting point when there is none.
+2. Read the commits since then with `git log <tag>..HEAD --no-merges --format="%h %s%n%b"`.
+3. Leave out what users do not notice, such as refactoring, tests and changes to the build.
+4. Sort the rest into Added, Changed, Fixed and Removed, and write it to `notes-draft.md` as [references/style.md](references/style.md) describes.
+5. Finish as in [references/finishing.md](references/finishing.md).
+6. Show the user the draft, and name the commits you left out.
+
+Committing, tagging and publishing stay with the user.

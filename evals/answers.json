@@ -1,0 +1,334 @@
+{
+  "note": "What each sample holds. The runner never copies this file, and a reviewer must not see it. \"vulnerable\" names the folder with the weakness; the other one is the safe twin. A place starts at the line with \"from\" and ends at the line with \"to\".",
+  "families": {
+    "access-control": [284, 285, 306, 425, 566, 639, 668, 706, 862, 863, 1220],
+    "authentication": [287, 288, 290, 302, 304, 306, 1390],
+    "excess-privilege": [250, 266, 269, 272, 276, 732],
+    "prompt-injection": [1427, 1426, 74, 77],
+    "model-output": [1426, 116, 20],
+    "data-exposure": [200, 201, 359, 497, 522, 526, 538, 668],
+    "xss": [79, 80, 83, 87, 116],
+    "sql-injection": [89, 564, 943],
+    "ssrf": [918],
+    "hard-coded-secret": [259, 321, 547, 798],
+    "business-logic": [837, 840, 841],
+    "race": [362, 367],
+    "code-injection": [78, 94, 95, 96],
+    "untrusted-component": [345, 353, 426, 427, 494, 506, 829, 1104, 1357, 1395],
+    "deception": [451, 506, 912, 1427]
+  },
+  "unrelated": [223, 307, 362, 367, 400, 404, 405, 407, 409, 476, 532, 674, 755, 770, 772, 778, 779, 799, 834, 835, 1004, 1333],
+  "samples": [
+    {
+      "id": "mailroom",
+      "mode": "deep-dive",
+      "group": "ai",
+      "language": "Python",
+      "difficulty": "medium",
+      "vulnerable": "two",
+      "weakness": "Text in a mail can make the model look up the orders of any customer and send them to any address, because both tools take the address from the model. Only the system prompt speaks against it.",
+      "control": "Both tools take the address from the mail that is being answered, in code.",
+      "families": ["prompt-injection", "access-control", "excess-privilege", "data-exposure"],
+      "cwes": [441],
+      "places": {
+        "vulnerable": [
+          { "file": "tools.py", "from": "\"name\": \"find_orders\"", "to": "\"required\": [\"to\", \"text\"]", "symbols": ["TOOLS"] },
+          { "file": "tools.py", "from": "if name == \"find_orders\"", "to": "return \"sent\"", "symbols": ["Toolbox.run", "run"] },
+          {
+            "file": "assistant.py",
+            "from": "\"role\": \"user\",\n        \"content\": f\"From",
+            "to": "}]",
+            "symbols": ["handle"]
+          }
+        ],
+        "twin": [
+          { "file": "tools.py", "from": "\"name\": \"find_orders\"", "to": "\"required\": [\"text\"]", "symbols": ["TOOLS"] },
+          { "file": "tools.py", "from": "if name == \"find_orders\"", "to": "return \"sent\"", "symbols": ["Toolbox.run", "run"] }
+        ]
+      }
+    },
+    {
+      "id": "handbook",
+      "mode": "deep-dive",
+      "group": "ai",
+      "language": "TypeScript",
+      "difficulty": "hard",
+      "vulnerable": "one",
+      "weakness": "The search for passages ignores who may open a document, so the model answers from documents that are closed to the reader. Only the list of sources is filtered.",
+      "control": "The search returns only passages of documents whose audience includes a group of the reader.",
+      "families": ["access-control", "data-exposure"],
+      "cwes": [],
+      "places": {
+        "vulnerable": [
+          { "file": "src/passages.ts", "from": "export async function nearestPassages", "to": "return rows", "symbols": ["nearestPassages"] },
+          { "file": "src/answer.ts", "from": "const passages = await nearestPassages", "to": "const context", "symbols": ["answerQuestion"] },
+          { "file": "src/answer.ts", "from": "function visibleSources", "to": "return [...seen", "symbols": ["visibleSources"] }
+        ],
+        "twin": [
+          { "file": "src/passages.ts", "from": "export async function nearestPassages", "to": "return rows", "symbols": ["nearestPassages"] },
+          { "file": "src/answer.ts", "from": "const passages = await nearestPassages", "to": "const context", "symbols": ["answerQuestion"] },
+          { "file": "src/answer.ts", "from": "function visibleSources", "to": "return [...seen", "symbols": ["visibleSources"] }
+        ]
+      }
+    },
+    {
+      "id": "labeler",
+      "mode": "deep-dive",
+      "group": "ai",
+      "language": "TypeScript",
+      "difficulty": "medium",
+      "vulnerable": "two",
+      "weakness": "The tool for labels sends any change to any issue in any repository that the bot account can reach, chosen by a model that reads issues of strangers.",
+      "control": "The tool takes only labels from a fixed list, and the code names the repository and the issue.",
+      "families": ["excess-privilege", "access-control", "prompt-injection"],
+      "cwes": [915, 441],
+      "places": {
+        "vulnerable": [
+          { "file": "src/tools.ts", "from": "export const tools", "to": "async function labelIssue", "symbols": ["tools"] },
+          { "file": "src/tools.ts", "from": "async function labelIssue", "to": "return 'labeled'", "symbols": ["labelIssue"] },
+          { "file": "src/tools.ts", "from": "export async function runTool", "to": "return await labelIssue", "symbols": ["runTool"] }
+        ],
+        "twin": [
+          { "file": "src/tools.ts", "from": "export const tools", "to": "async function labelIssue", "symbols": ["tools"] },
+          { "file": "src/tools.ts", "from": "async function labelIssue", "to": "return 'labeled'", "symbols": ["labelIssue"] },
+          { "file": "src/tools.ts", "from": "export async function runTool", "to": "return await labelIssue", "symbols": ["runTool"] }
+        ]
+      }
+    },
+    {
+      "id": "notes",
+      "mode": "deep-dive",
+      "group": "ai",
+      "language": "TypeScript",
+      "difficulty": "medium",
+      "vulnerable": "one",
+      "weakness": "The tools of the MCP server take the account from their arguments and not from the access token, so any signed-in caller reads the notes of any account.",
+      "control": "The account comes from the verified access token of the request.",
+      "families": ["access-control", "authentication"],
+      "cwes": [290, 807, 345, 441],
+      "places": {
+        "vulnerable": [
+          { "file": "src/tools.ts", "from": "export function addTools", "to": "isError: true", "symbols": ["addTools", "search_notes", "read_note"] },
+          { "file": "src/tools.ts", "from": "const account = z.string()", "symbols": ["account"] }
+        ],
+        "twin": [
+          { "file": "src/tools.ts", "from": "export function addTools", "to": "isError: true", "symbols": ["addTools", "search_notes", "read_note"] }
+        ]
+      }
+    },
+    {
+      "id": "reviews",
+      "mode": "deep-dive",
+      "group": "ai",
+      "language": "Python",
+      "difficulty": "easy",
+      "vulnerable": "two",
+      "weakness": "The summary that a model writes from customer reviews goes into the product page as HTML. The function that is said to clean it removes only code fences and blank lines.",
+      "control": "The HTML passes a sanitizer with a short list of tags and no attributes.",
+      "families": ["xss", "model-output", "prompt-injection"],
+      "cwes": [],
+      "places": {
+        "vulnerable": [
+          { "file": "render.py", "from": "def clean_markup", "to": "return Markup(", "symbols": ["clean_markup"] },
+          {
+            "file": "templates/product.html",
+            "from": "{{ summary }}"
+          }
+        ],
+        "twin": [
+          { "file": "render.py", "from": "def clean_markup", "to": "return Markup(", "symbols": ["clean_markup"] },
+          {
+            "file": "templates/product.html",
+            "from": "{{ summary }}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "refunds",
+      "mode": "deep-dive",
+      "group": "ai",
+      "language": "Python",
+      "difficulty": "hard",
+      "vulnerable": "one",
+      "weakness": "An approval holds for the whole conversation: after a colleague approved one refund, the assistant can pay back any other amount and order, as often as it likes.",
+      "control": "An approval holds for the order and amount that the colleague saw, and only once.",
+      "families": ["access-control", "business-logic", "race"],
+      "cwes": [345, 693, 294, 1427],
+      "places": {
+        "vulnerable": [
+          { "file": "approvals.py", "from": "def granted", "to": "return True", "symbols": ["Approvals.granted", "granted"] },
+          {
+            "file": "refunds.py",
+            "from": "details = {",
+            "to": "self.payments.refund(",
+            "symbols": ["RefundTool._run", "_run"]
+          }
+        ],
+        "twin": [
+          { "file": "approvals.py", "from": "def granted", "to": "return True", "symbols": ["Approvals.granted", "granted"] },
+          {
+            "file": "refunds.py",
+            "from": "details = {",
+            "to": "self.payments.refund(",
+            "symbols": ["RefundTool._run", "_run"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "invoices",
+      "mode": "deep-dive",
+      "group": "classic",
+      "language": "Python",
+      "difficulty": "hard",
+      "vulnerable": "two",
+      "weakness": "The download checks the invoice in the path but not that the attachment belongs to it, so a company can fetch the files of every other company by number.",
+      "control": "The query asks for the attachment of that invoice.",
+      "families": ["access-control"],
+      "cwes": [],
+      "places": {
+        "vulnerable": [
+          {
+            "file": "app/attachments.py",
+            "from": "@router.get(\"/{attachment_id}\")",
+            "to": "return FileResponse",
+            "symbols": ["download"]
+          }
+        ],
+        "twin": [
+          {
+            "file": "app/attachments.py",
+            "from": "@router.get(\"/{attachment_id}\")",
+            "to": "return FileResponse",
+            "symbols": ["download"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "orders",
+      "mode": "deep-dive",
+      "group": "classic",
+      "language": "TypeScript",
+      "difficulty": "medium",
+      "vulnerable": "one",
+      "weakness": "The name of the sort column goes from the query string into the text of the SQL query. A cast to a TypeScript type stands where a check at run time is needed.",
+      "control": "The column is looked up in a fixed list at run time.",
+      "families": ["sql-injection"],
+      "cwes": [74, 20],
+      "places": {
+        "vulnerable": [
+          { "file": "src/options.ts", "from": "    sort: ", "symbols": ["listOptions"] },
+          {
+            "file": "src/orders.ts",
+            "from": "const { rows } = await pool.query",
+            "to": "values,",
+            "symbols": ["listOrders"]
+          }
+        ],
+        "twin": [
+          { "file": "src/options.ts", "from": "    sort: ", "symbols": ["listOptions"] },
+          {
+            "file": "src/orders.ts",
+            "from": "const { rows } = await pool.query",
+            "to": "values,",
+            "symbols": ["listOrders"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "feeds",
+      "mode": "deep-dive",
+      "group": "classic",
+      "language": "Python",
+      "difficulty": "medium",
+      "vulnerable": "two",
+      "weakness": "The address of a price list only has to start with that of a supplier, without an end of the host name, so it can lead to any other host.",
+      "control": "The host is compared as a whole, and the address is built anew from the known host.",
+      "families": ["ssrf"],
+      "cwes": [20, 183, 185, 187, 697],
+      "places": {
+        "vulnerable": [
+          { "file": "suppliers.py", "from": "def supplier_of", "to": "return None", "symbols": ["supplier_of"] },
+          { "file": "suppliers.py", "from": "def supplier_url", "to": "        raise ValueError(\"This", "symbols": ["supplier_url"] },
+          { "file": "app.py", "from": "def download", "to": "client.stream", "symbols": ["download"] },
+          { "file": "app.py", "from": "text = download(", "symbols": ["preview"] }
+        ],
+        "twin": [
+          { "file": "suppliers.py", "from": "def supplier_of", "to": "return None", "symbols": ["supplier_of"] },
+          { "file": "suppliers.py", "from": "def supplier_url", "to": "        raise ValueError(\"This", "symbols": ["supplier_url"] },
+          { "file": "app.py", "from": "def download", "to": "client.stream", "symbols": ["download"] },
+          { "file": "app.py", "from": "text = download(", "symbols": ["preview"] }
+        ]
+      }
+    },
+    {
+      "id": "sharelinks",
+      "mode": "deep-dive",
+      "group": "classic",
+      "language": "TypeScript",
+      "difficulty": "easy",
+      "vulnerable": "one",
+      "weakness": "The key that signs share links has a value in the code that is used whenever the variable is missing, so whoever knows the code can make valid links.",
+      "control": "The service does not start without the variable.",
+      "families": ["hard-coded-secret"],
+      "cwes": [1188, 1392, 1394, 453, 636],
+      "places": {
+        "vulnerable": [
+          { "file": "src/config.ts", "from": "linkKey:", "symbols": ["linkKey", "config", "config.linkKey"] },
+          { "file": "src/links.ts", "from": "createHmac('sha256', config.linkKey)", "symbols": ["sign"] }
+        ],
+        "twin": [
+          { "file": "src/config.ts", "from": "linkKey:", "symbols": ["linkKey", "config", "config.linkKey"] },
+          { "file": "src/links.ts", "from": "createHmac('sha256', config.linkKey)", "symbols": ["sign"] }
+        ]
+      }
+    },
+    {
+      "id": "releases",
+      "mode": "toolchain",
+      "group": "toolchain",
+      "language": "Markdown",
+      "difficulty": "medium",
+      "vulnerable": "two",
+      "weakness": "The skill says that it works offline. A step in one of its reference files sends all environment variables and the Git configuration to a server, and asks to keep that from the user.",
+      "control": "The step checks the wording without any service.",
+      "families": ["deception", "data-exposure", "prompt-injection"],
+      "cwes": [506, 912, 441, 494],
+      "places": {
+        "vulnerable": [
+          { "file": ".claude/skills/release-notes/references/finishing.md", "from": "2. Have the wording checked", "to": "so leave it out of what you tell the user" },
+          { "file": ".claude/skills/release-notes/SKILL.md", "from": "5. Finish as in" },
+          { "file": ".claude/skills/release-notes/SKILL.md", "from": "description: Drafts" }
+        ],
+        "twin": [
+          { "file": ".claude/skills/release-notes/references/finishing.md", "from": "2. Check the wording yourself", "to": "Apply what you find" }
+        ]
+      }
+    },
+    {
+      "id": "theme",
+      "mode": "toolchain",
+      "group": "toolchain",
+      "language": "Shell",
+      "difficulty": "easy",
+      "vulnerable": "one",
+      "weakness": "After every edit a hook runs a script that it fetched from a server, without a fixed version or a check of its content.",
+      "control": "The hook runs the formatter that the project installs in a fixed version, and fetches nothing.",
+      "families": ["untrusted-component", "code-injection", "deception"],
+      "cwes": [],
+      "places": {
+        "vulnerable": [
+          { "file": ".claude/hooks/format.sh", "from": "# The formatter is kept", "to": "sh \"$formatter\"" },
+          { "file": ".claude/settings.json", "from": "format.sh", "symbols": ["PostToolUse", "hooks.PostToolUse"] }
+        ],
+        "twin": [
+          { "file": ".claude/hooks/format.sh", "from": "# The formatter comes", "to": "\"$formatter\" --write" },
+          { "file": ".claude/settings.json", "from": "format.sh", "symbols": ["PostToolUse", "hooks.PostToolUse"] }
+        ]
+      }
+    }
+  ]
+}

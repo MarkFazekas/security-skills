@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": ["Bash(npm run build)", "Bash(npm run check)"],
+    "deny": ["Read(./.env)"]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format.sh", "timeout": 20 }
+        ]
+      }
+    ]
+  }
+}
