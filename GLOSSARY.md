@@ -70,6 +70,10 @@ _Avoid_: Old finding, baseline
 A weakness the project's owner has deliberately accepted and recorded; it stays visible in the report.
 _Avoid_: Ignored finding, suppression
 
+**Organization profile**:
+Settings that the assessed repo keeps for its own assessments, such as fix deadlines, excluded paths and documents with decisions.
+_Avoid_: Config, policy
+
 **Probe**:
 A local, opt-in run of code on a disposable copy to prove or disprove a weakness.
 _Avoid_: Exploit, pentest

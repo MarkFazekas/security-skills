@@ -4,7 +4,8 @@
 Usage: python3 -E inventory.py REPO
 
 Assessed code is only read as text and parsed; it is never run or imported. Nothing in
-the repo configures the inventory: ignore files and comments have no effect on it.
+the repo configures the inventory: ignore files and comments have no effect on it. Only
+assessment.py passes on the exclusions of the organization profile, which the report shows.
 The format is described in docs/formats.md.
 """
 import argparse
@@ -115,13 +116,19 @@ FILE_SECONDS = 10
 TOTAL_SECONDS = 300
 
 
-def take_inventory(repo):
+def take_inventory(repo, excluded=()):
     repo = Path(repo).resolve()
     items, not_read, other_files = [], [], Counter()
+    left_out = {path: {"path": path, "files": 0, "code_files": 0} for path in excluded}
+    code_files = 0
     deadline = time.monotonic() + TOTAL_SECONDS
 
     def skip(path, reason):
         not_read.append({"path": path.relative_to(repo).as_posix(), "reason": reason})
+
+    def exclusion_of(path):
+        file = path.relative_to(repo).as_posix()
+        return next((entry for name, entry in left_out.items() if file == name or file.startswith(name + "/")), None)
 
     def folder_error(error):
         skip(Path(error.filename), "folder cannot be opened")
@@ -133,13 +140,18 @@ def take_inventory(repo):
                 reason = _skip_reason(folder / name)
                 if name == ".git" or reason:
                     subfolders.remove(name)
-                if reason:
+                if reason and not exclusion_of(folder / name):
                     skip(folder / name, reason)
             for name in names:
                 path = folder / name
                 file = path.relative_to(repo).as_posix()
                 kinds = [kind for kind, pattern in FILE_KINDS if pattern.search(file.lower())]
                 language = LANGUAGE_BY_ENDING.get(path.suffix.lower())
+                exclusion = exclusion_of(path)
+                if exclusion:
+                    exclusion["files"] += 1
+                    exclusion["code_files"] += bool(kinds or language)
+                    continue
                 if path.is_symlink() or not path.is_file():
                     if kinds or language:
                         skip(path, "symbolic link" if path.is_symlink() else "not a regular file")
@@ -147,6 +159,7 @@ def take_inventory(repo):
                 found = [(kind, 1, "") for kind in kinds]
                 if not language and not path.suffix:
                     language = _language_of_script(path)
+                code_files += bool(kinds or language)
                 if language and time.monotonic() > deadline:
                     skip(path, f"the inventory stopped reading after {TOTAL_SECONDS} seconds")
                 elif language:
@@ -160,12 +173,16 @@ def take_inventory(repo):
                 elif not kinds:
                     other_files[path.suffix.lower() or "(none)"] += 1
                 items.extend(_with_ids(file, found))
+    not_read += [{"path": path, "reason": "excluded by the profile of the assessed repo"}
+                 for path in left_out if os.path.lexists(repo / path)]
     return {
         "format": "security-assessment/inventory",
         "version": VERSION,
         "items": sorted(items, key=lambda i: (i["file"], i["line"], i["id"])),
         "not_read": sorted(not_read, key=lambda n: n["path"]),
         "other_files": dict(sorted(other_files.items())),
+        "code_files": code_files,
+        "excluded": list(left_out.values()),
     }
 
 

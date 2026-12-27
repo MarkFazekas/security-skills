@@ -35,8 +35,8 @@ test('findings that one change fixes stand under the worst of them, each with it
   assert.deepEqual(heads(result.report), ['Shell', 'Alone'])
   const [, shell, alone] = result.report.split(/^### /m)
   assert.match(shell, /Fixed by the same change:\*\* One change fixes/)
-  assert.ok(shell.includes(`  - \`${found['No limit'].id}\` High, Confirmed, \`app.py:3\`: No limit\n`))
-  assert.ok(shell.includes(`  - \`${found['No log'].id}\` Low, Likely, \`app.py:1\`: No log\n`))
+  assert.ok(shell.includes(`  - \`${found['No limit'].id}\` High, Confirmed, fix by ${found['No limit'].fix_deadline}, \`app.py:3\`: No limit\n`))
+  assert.ok(shell.includes(`  - \`${found['No log'].id}\` Low, Likely, fix by ${found['No log'].fix_deadline}, \`app.py:1\`: No log\n`))
   assert.match(alone, /Fixed by the same change:\*\* None/)
   assert.doesNotMatch(result.report, /Cause of No li|Cause of No log/)
   assert.match(result.report, /^- Open findings: 4, in 2 groups/m)
@@ -96,7 +96,7 @@ test('hardening advice stands apart, unless the evidence or the severity says it
     })) }))
   assert.deepEqual(result.findings.findings.filter(f => f.hardening).map(f => f.title), ['Cookie flag'])
   assert.deepEqual(heads(result.report).sort(), ['Plain', 'Proven', 'Severe', 'Unverified'])
-  assert.match(section(result.report, 'Hardening advice'), /^- `F-\w+` Medium, Needs manual check, `app\.py:1`: Cookie flag$/m)
+  assert.match(section(result.report, 'Hardening advice'), /^- `F-\w+` Medium, Needs manual check, fix by \S+, `app\.py:1`: Cookie flag$/m)
 })
 
 test('a weakness leads a group, and hardening advice stands under it', async t => {

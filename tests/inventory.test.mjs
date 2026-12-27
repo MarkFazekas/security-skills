@@ -121,5 +121,6 @@ test('nothing written in the repo changes what is listed', t => {
   assert.deepEqual(places(inventory), [
     'shell a.py:2', 'dynamic-code b.ts:1', 'dynamic-code c.ts:2', 'dynamic-code c.ts:3', 'dependency-manifest pyproject.toml:1',
   ])
-  assert.doesNotMatch(JSON.stringify(inventory), /nosec|eslint|exclude/)
+  assert.doesNotMatch(JSON.stringify(inventory), /nosec|eslint|\*/)
+  assert.deepEqual(inventory.excluded, [])
 })

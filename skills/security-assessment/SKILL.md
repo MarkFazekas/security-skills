@@ -25,11 +25,13 @@ python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/assessment.
 
 It lists the inventory, makes a run folder under the repo's `docs/security/`, divides the items between finders, and prints the workflow arguments as JSON. Give the command a timeout of 10 minutes; most repos take seconds.
 
-Done when you have that JSON. On an error, report it and stop.
+Done when you have that JSON. On an error, report it and stop. When the error is about the repo's profile, give the user the message and let them choose: correct the file, or run the command again with `--ignore-profile` after the repo path. Never choose that yourself.
 
 ## 2. Start the workflow
 
 Tell the user in two or three sentences, from `size` in the JSON: the repo and the run folder, the number of inventory items and how many are in test or sample code, and that the run takes between `agents_at_least` and `agents_at_most` agents, `finders` of them finders. When `checks_not_assigned` is above 0, say how many checks the limit on finders leaves out, and that the report lists them.
+
+When `profile.source` is `repo`, the assessed repo itself set these rules. Say which paths are not searched and how many code files that leaves out of how many, which other settings it changes, and which decision documents cannot be used and why. When the exclusions cover a large part of the code, or the user does not control the repo, ask before you go on, and offer `--ignore-profile`.
 
 Call the Workflow tool with `name: "security-skills:deep-dive"` and `args` set to the printed JSON, passed as an object and complete. If the Workflow tool is not available, say that a deep-dive needs dynamic workflows, which can be turned on in `/config`, and stop.
 
@@ -49,4 +51,4 @@ Done when the command prints the paths of both files.
 
 ## 4. Answer
 
-Give the number of findings and of groups, the findings by severity and status, the most important ones with file and line, the gaps and the perspectives that were not searched, and the paths of both files. Say that redaction of secrets is best effort before the user shares them. Call a finding confirmed only when its status is `confirmed`. Few or no findings is not proof of safety; say what was left unchecked.
+Give the number of findings and of groups, the findings by severity and status, the most important ones with file and line, the gaps and the perspectives that were not searched, what the repo's profile excluded and the findings its decisions accepted (with their severity), and the paths of both files. Say that redaction of secrets is best effort before the user shares them. Call a finding confirmed only when its status is `confirmed`. Few or no findings is not proof of safety; say what was left unchecked.

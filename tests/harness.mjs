@@ -42,11 +42,11 @@ export function makeRepo(t, { sample, files = {} }) {
  * function of { prompt, label, inventory, share, call }, where `share` is the content of the
  * share file that a finder's prompt names and `call` counts that agent's calls from 0. null
  * stands for an agent that died; a thrown error for a failed call. The mapper and the rater
- * have an ordinary answer by default (DEFAULTS in answers.mjs).
+ * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
  */
-export async function assess(t, { sample, files, agents }) {
+export async function assess(t, { sample, files, agents, options = [] }) {
   const repo = makeRepo(t, { sample, files })
-  const args = JSON.parse(script('assessment.py', ['prepare', repo], { cwd: repo }))
+  const args = JSON.parse(script('assessment.py', ['prepare', repo, ...options], { cwd: repo }))
   const inventory = readJson(join(args.run_dir, 'inventory.json'))
   const calls = []
   const result = await runWorkflow('deep-dive', args, fakeAgent({ ...DEFAULTS, ...agents }, inventory, calls))

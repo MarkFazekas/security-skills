@@ -46,7 +46,7 @@ Take the worst effect that the code supports, not the worst that can be imagined
 - **info** also fits an observation without a way to abuse it, such as a missing document or a practice that would help.
 - A weakness that needs another finding of this list to be reached gets the level of its own reach and conditions. Name the other finding in the reason, and what the two allow together.
 - Test and sample code: rate the damage it can do where it runs, such as in CI. If it runs nowhere, the level is info.
-- Data about health, biometrics, children, payment or location, and credentials, count one step higher in damage.
+- Data about health, biometrics, children, payment or location, credentials, and the types your task lists as sensitive, count one step higher in damage.
 
 ## The reason
 

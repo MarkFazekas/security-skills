@@ -6,6 +6,7 @@ export const meta = {
     { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
     { title: 'Severity', detail: 'one agent rates all findings by fixed rules and groups those with the same cause or fix' },
+    { title: 'Decisions', detail: 'compare the findings with the decisions that the owner recorded, if any' },
   ],
 }
 
@@ -132,8 +133,21 @@ const RATER_ANSWER = object({
   },
 })
 
+const MATCHER_ANSWER = object({
+  covered: {
+    type: 'array',
+    description: 'Only the findings that a decision covers; empty when there are none',
+    items: object({
+      ref: text('Reference of the finding'),
+      document: text('Path of the document, as given'),
+      quote: text('The sentence that records the decision, copied exactly, 20 to 600 characters'),
+      reason: text('Why this decision covers this finding, in one or two sentences'),
+    }),
+  },
+})
+
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 3 || !input.repo || !input.finders?.length || !input.refutation) {
+if (input?.version !== 4 || !input.repo || !input.finders?.length || !input.refutation || !input.profile) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -157,6 +171,10 @@ const asData = value =>
   `<data-from-assessed-repo>\n${JSON.stringify(value, null, 2).replace(/</g, '\\u003c')}\n</data-from-assessed-repo>`
 
 const EARLIER = `Leave ${input.repo}/docs/security unread: it can hold earlier assessments.`
+
+// The profile comes from the assessed repo, so its values are data like everything else there.
+const { settings: { data_types: dataTypes }, excluded, decisions: documents } = input.profile
+const excludedPaths = excluded.filter(entry => entry.files).map(entry => entry.path)
 
 // ---------------------------------------------------------------- Map
 
@@ -200,7 +218,16 @@ function finderPrompt(finder) {
 First read the guidance for your perspective: ${input.references_dir}/perspectives/${finder.perspective}.md
 ${share}
 ${APPROACHES[finder.pass] ?? APPROACHES[1]}
-The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}`
+The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}${excludedNote()}${finder.perspective === 'secrets' ? dataTypesNote() : ''}`
+}
+
+function excludedNote() {
+  if (!excludedPaths.length) return ''
+  return `\n\nThe owner keeps these files and folders out of the assessment. Do not search them; open them only to follow a path from other code. A weakness you see there anyway is still a finding.\n\n${asData(excludedPaths)}`
+}
+
+function dataTypesNote() {
+  return dataTypes.length ? `\n\nThe owner also counts these types of data as sensitive:\n\n${asData(dataTypes)}` : ''
 }
 
 phase('Find')
@@ -339,10 +366,11 @@ let sameFix = []
 if (open.length) {
   const answer = await ask('rater', 'rater', 'Severity', `Rate the severity of these ${open.length} findings about the repo at ${input.repo}.
 
-The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref". Then group the findings that one change fixes.
+The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref". Then group the findings that one change fixes.${dataTypes.length ? ' The types under "sensitive_data" count one step higher in damage, like those that the rules name.' : ''}
 
 ${asData({
     map,
+    ...(dataTypes.length && { sensitive_data: dataTypes }),
     findings: open.map(({ ref, title, cwe, file, line, symbol, cause, exploit_condition, scenario, evidence, fix, uncertainty, status, refutation }) =>
       ({ ref, title, cwe, file, line, symbol, cause, exploit_condition, scenario, evidence, fix, uncertainty, status, refutation: refutation.reason })),
   })}`, RATER_ANSWER)
@@ -380,6 +408,28 @@ function usableGroups(answer) {
   return usable
 }
 
+// ---------------------------------------------------------------- Decisions
+
+// Which decision covers which finding. "finish" looks every quote up in its document. The other
+// agents never learn what the owner accepted, so it cannot change what they find or how they rate.
+phase('Decisions')
+const usableDocuments = documents.filter(document => !document.problem).map(document => document.file)
+let decisions = []
+if (open.length && usableDocuments.length) {
+  const answer = await ask('decision-matcher', 'decision-matcher', 'Decisions', `Decide which of these ${open.length} findings about the repo at ${input.repo} are covered by a decision that its owner recorded. Read every document under "documents" in full; the paths start at the root of the repo.
+
+${asData({
+    documents: usableDocuments,
+    findings: open.map(({ ref, title, cwe, file, line, symbol, cause, exploit_condition, scenario, fix }) =>
+      ({ ref, title, cwe, file, line, symbol, cause, exploit_condition, scenario, fix })),
+  })}`, MATCHER_ANSWER)
+  const covered = answer?.covered ?? []
+  decisions = covered.filter(entry => open.some(finding => finding.ref === entry.ref))
+  if (decisions.length < covered.length) {
+    gaps.push({ phase: 'Decisions', detail: `${covered.length - decisions.length} of ${covered.length} proposed decisions named unknown findings` })
+  }
+}
+
 return {
   version: 3,
   mode: 'deep-dive',
@@ -389,5 +439,6 @@ return {
   finding_count: findings.length,
   findings,
   groups: sameFix,
+  decisions,
   gaps,
 }

@@ -36,8 +36,9 @@ def render(data):
             f"expected {FORMAT} version {VERSION}, got {data.get('format')} version {data.get('version')}"
         )
     ordered = sorted(data["findings"], key=lambda f: (*rank(f), f["location"]["file"], f["location"]["line"], f["id"]))
-    listed = [finding for finding in ordered if finding["status"] != "refuted"]
-    refuted = [finding for finding in ordered if finding["status"] == "refuted"]
+    accepted = [finding for finding in ordered if finding["accepted_decision"]]
+    listed = [finding for finding in ordered if finding["status"] != "refuted" and not finding["accepted_decision"]]
+    refuted = [finding for finding in ordered if finding["status"] == "refuted" and not finding["accepted_decision"]]
     by_id = {finding["id"]: finding for finding in ordered}
     grouping = data.get("groups", [])  # files from before there were groups have none
     groups = {group["lead"]: group for group in grouping}
@@ -80,6 +81,11 @@ def render(data):
         "and a finding on its own counts as one",
         "- Severity of the open findings: "
         + ", ".join(f"{name} {by_level[key]}" for key, name in SEVERITIES.items() if key or by_level[key]),
+        f"- Accepted by a decision in the repo: {len(accepted)}" + (" (" + ", ".join(
+            f"{name} {count}" for key, name in SEVERITIES.items()
+            for count in [sum(level(finding) == key for finding in accepted)] if count) + ")" if accepted else ""),
+        "",
+        *profile_section(data.get("profile"), accepted),
         "",
         "## Findings",
         "",
@@ -88,7 +94,7 @@ def render(data):
         "After a fix, verify every finding of its group.",
         "",
     ]
-    statuses_by_id = {finding["id"]: finding["status"] for finding in data["findings"]}
+    notes = {**{finding["id"]: " (refuted)" for finding in refuted}, **{finding["id"]: " (accepted)" for finding in accepted}}
     if not listed:
         lines += ["None. This does not prove that the code is safe; see the limits below.", ""]
     elif not main:
@@ -96,7 +102,7 @@ def render(data):
     for finding in main:
         others = groups.get(finding["id"])
         lines += [
-            *finding_section(finding, statuses_by_id, others["others"] if others else []),
+            *finding_section(finding, notes, others["others"] if others else []),
             "- **Fixed by the same change:** " + (plain(others["reason"]) if others else "None"),
             *others_of(finding),
             "",
@@ -106,6 +112,10 @@ def render(data):
         "Whether these matter depends on facts that the repo does not show; `uncertainty` names them.", "",
         *lines_of(advice),
         "## Low and info findings", "", *lines_of(minor),
+        "## Accepted decisions", "",
+        "The assessed repo records these decisions itself, and an agent matched them with the findings. "
+        "Check that the quoted text covers the finding.", "",
+        *([line for finding in accepted for line in accepted_lines(finding)] or ["None."]), "",
         "## Refuted findings", "", *lines_of(refuted),
     ]
     return "\n".join([*lines, *limits(data)]) + "\n"
@@ -113,6 +123,45 @@ def render(data):
 
 def level(finding):
     return finding["severity"]["level"] if finding["severity"] else None
+
+
+def accepted_lines(finding):
+    decision = finding["accepted_decision"]
+    return [
+        line_of(finding),
+        f"  - Decision {code(str(decision['file']) + ':' + str(decision['line']))}: \"{plain(decision['quote'])}\"",
+        f"  - Why it covers this: {plain(decision['reason'])}",
+    ]
+
+
+def profile_section(profile, accepted):
+    """Everything that the assessed repo itself changed about its assessment."""
+    lines = ["## Profile of the assessed repo", ""]
+    if not profile:
+        return [*lines, "Not recorded in the findings file."]
+    if profile["source"] != "repo":
+        return [*lines, "None; neutral defaults apply." if profile["source"] == "defaults" else
+                f"{code(profile['file'])} was ignored on request; neutral defaults apply."]
+    lines += [f"{code(profile['file'])} in the assessed repo caused all of this:", ""]
+    lines += [f"- Setting {plain(change['field'])}: {code(json.dumps(change['value'], ensure_ascii=False))} "
+              f"(default {code(json.dumps(change['default']))})" for change in profile["changes"]]
+    if profile["excluded"]:
+        hidden = sum(entry["code_files"] for entry in profile["excluded"])
+        lines.append(f"- Not searched: {hidden} of {hidden + profile['code_files']} code files. "
+                     "Nothing is known about the security of:")
+        lines += [f"  - {code(entry['path'])}: {number(entry['code_files'], 'code file')}, "
+                  f"{number(entry['files'], 'file')} in all" for entry in profile["excluded"]]
+    if profile["decisions"]:
+        uses = Counter(finding["accepted_decision"]["file"] for finding in accepted)
+        lines.append("- Documents with decisions:")
+        lines += [f"  - {code(entry['file'])}: " + (
+            f"not used, {plain(entry['problem'])}" if entry["problem"]
+            else f"accepts {number(uses[entry['file']], 'finding')}") for entry in profile["decisions"]]
+    return lines if lines[-1] else [*lines, "- Nothing: it sets no field."]
+
+
+def number(count, name):
+    return f"{count} {name}" + "s" * (count != 1)
 
 
 def rank(finding):
@@ -123,18 +172,20 @@ def rank(finding):
 def line_of(finding):
     location, title = finding["location"], finding["title"]
     severity = "" if finding["status"] == "refuted" else SEVERITIES[level(finding)] + ", "
-    return (f"- {code(finding['id'])} {severity}{STATUSES[finding['status']]}, "
+    deadline = f", fix by {plain(finding['fix_deadline'])}" if finding.get("fix_deadline") else ""
+    return (f"- {code(finding['id'])} {severity}{STATUSES[finding['status']]}{deadline}, "
             f"{code(str(location['file']) + ':' + str(location['line']))}: "
             + plain(title[:TITLE] + "..." * (len(title) > TITLE)))
 
 
-def finding_section(finding, statuses_by_id, others):
+def finding_section(finding, notes, others):
     location, evidence, refutation = finding["location"], finding["evidence"], finding["refutation"]
     fields = [
         ("ID", code(finding["id"])),
         ("Status", f"{STATUSES[finding['status']]} (evidence {plain(evidence['basis'])}, "
                    f"refutation {plain(refutation['result'])})"),
         ("Severity", SEVERITIES[level(finding)]),
+        ("Fix deadline", plain(finding.get("fix_deadline") or "None")),
         ("Confidence", plain(finding["confidence"])),
         ("Weakness", plain(f"{finding['cwe']} ({finding['kind']})")),
         ("Location", code(f"{location['file']}:{location['line']}")),
@@ -146,7 +197,7 @@ def finding_section(finding, statuses_by_id, others):
         ("Verify the fix", plain(finding["verification"])),
         ("Not certain", plain(finding["uncertainty"]) or "Nothing stated"),
         ("Related findings", ", ".join(
-            code(other) + (" (refuted)" if statuses_by_id.get(other) == "refuted" else "")
+            code(other) + notes.get(other, "")
             for other in finding["related"] if other not in others) or "None"),
     ]
     return [f"### {plain(finding['title'])}", "", *(f"- **{name}:** {value}" for name, value in fields)]

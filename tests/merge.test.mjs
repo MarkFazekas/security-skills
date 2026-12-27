@@ -153,7 +153,7 @@ test('one rater rates every open finding, and the report starts with the worst',
   } })
   assert.equal(run.calls.filter(call => call.agent === 'rater').length, 1)
   assert.deepEqual([...run.report.matchAll(/^### (.*)$/gm)].map(match => match[1]), ['Worst', 'Bad and proven', 'Bad'])
-  assert.match(run.report, /^- `F-\w+` Low, Likely, `app\.py:1`: Minor$/m)
+  assert.match(run.report, /^- `F-\w+` Low, Likely, fix by \S+, `app\.py:1`: Minor$/m)
   assert.match(run.report, /Critical 1, High 2, Medium 0, Low 1, Info 0$/m)
   const finding = title => run.findings.findings.find(f => f.title === title)
   assert.deepEqual(finding('Worst').severity, { level: 'critical', reason: 'Worst reason.' })

@@ -30,6 +30,19 @@ claude plugin install security-skills@security-skills
 
 The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. `findings.json` holds every finding complete; `report.md` is a short overview that leads to the fixes. They describe unfixed weaknesses, so check them before you commit them to a public repo. Secret values and local paths are removed from them by code, on a best effort basis.
 
+A repo can change the neutral defaults in `.security/profile.json`: fix deadlines, sensitive data types, ASVS level, paths to leave out, and documents that record accepted risks. Every field is optional:
+
+```json
+{
+  "version": 1,
+  "fix_deadline_days": { "critical": 3 },
+  "excluded_paths": ["legacy"],
+  "decisions": ["docs/decisions.md"]
+}
+```
+
+The report lists everything the profile caused. Findings covered by a decision keep their severity and move to their own section, with the decision quoted. See [the format](docs/formats.md#organization-profile-version-1).
+
 The number of agents follows from the size of the repo and is shown before the workflow starts:
 
 | Agents | Number |
@@ -38,8 +51,9 @@ The number of agents follows from the size of the repo and is shown before the w
 | Finders | 10, or up to 20 when a perspective has more than 150 items of application code |
 | Refuters | 1 for every 8 weaknesses, at most 8 |
 | Rater | 1 |
+| Decision matcher | 1 when the profile names a usable decision document |
 
-So a run takes 11 to 20 agents in most repos and at most 30 in a large one. Whatever the limit leaves out is listed as unchecked.
+So a run takes 11 to 21 agents in most repos and at most 31 in a large one. Whatever the limit leaves out is listed as unchecked.
 
 The agents read the plugin's reference files and the assessed repo. If either lies outside the folder you started Claude Code in, Claude Code may ask for permission to read it. Starting it with `--add-dir <folder>` avoids the question.
 
