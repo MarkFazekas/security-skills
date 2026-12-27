@@ -20,4 +20,6 @@ Give one verdict for every finding, each on its own merits:
 
 Doubt alone is `likely` or `needs-manual-check`; `refuted` needs the defeating fact. That only one finder reported a weakness says nothing about whether it is real.
 
-In `reason`, name the deciding fact with its file and line. Replace secret values with `[redacted]`.
+Findings can describe the same place in different words. Judge each by what it says itself: a fact that defeats one may leave the other standing.
+
+In `reason`, name the deciding fact with its file and line, as a path from the root of the repo. Replace secret values with `[redacted]`.
