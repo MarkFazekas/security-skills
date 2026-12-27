@@ -39,8 +39,8 @@ export function makeRepo(t, { sample, files = {} }) {
  * Assesses a repo from inventory to report.
  *
  * `agents` maps an agent name (a file in agents/) to its scripted answer: a value, or a
- * function of { prompt, label, inventory, share, call }, where `share` is the content of the
- * share file that a finder's prompt names and `call` counts that agent's calls from 0. null
+ * function of { prompt, label, inventory, share, call }, where `share` holds the items of the
+ * share files that a finder's prompt names and `call` counts that agent's calls from 0. null
  * stands for an agent that died; a thrown error for a failed call. The mapper and the rater
  * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
  */
@@ -82,8 +82,8 @@ function fakeAgent(answers, inventory, calls) {
 }
 
 function shareIn(prompt) {
-  const path = prompt.match(/\/\S*\/shares\/[\w-]+\.json/)?.[0]
-  return path ? readJson(path) : { items: [] }
+  const files = prompt.match(/\/\S*\/shares\/[\w-]+\.json/g) ?? []
+  return { items: files.flatMap(path => readJson(path).items) }
 }
 
 /** Runs a workflow script under the limits of the real runtime: no imports, files, clock or randomness. */

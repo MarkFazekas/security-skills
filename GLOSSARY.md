@@ -46,6 +46,10 @@ _Avoid_: Category, dimension
 The part of the inventory that one finder has to check.
 _Avoid_: Chunk, batch
 
+**Gap search**:
+A further round of finders over inventory items that nobody checked.
+_Avoid_: Retry, second pass
+
 **Refutation**:
 An independent attempt to prove a reported weakness wrong before it reaches the report.
 _Avoid_: Voting, double check

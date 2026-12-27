@@ -5,6 +5,7 @@ export const meta = {
     { title: 'Map', detail: 'permissions, data flows and trust boundaries' },
     { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
+    { title: 'Gaps', detail: 'at most two more rounds over what nobody checked, with their own refutation' },
     { title: 'Severity', detail: 'one agent rates all findings by fixed rules and groups those with the same cause or fix' },
     { title: 'Decisions', detail: 'compare the findings with the decisions that the owner recorded, if any' },
   ],
@@ -147,7 +148,7 @@ const MATCHER_ANSWER = object({
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 4 || !input.repo || !input.finders?.length || !input.refutation || !input.profile) {
+if (input?.version !== 5 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.profile) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -207,18 +208,24 @@ function usableMap(answer) {
 // ---------------------------------------------------------------- Find
 
 function finderPrompt(finder) {
-  const share = finder.items
-    ? `Your share of the inventory is ${input.run_dir}/shares/${finder.id}.json (${finder.items} items, one per line, test and sample code last). Read all of it. Check each item in the code from your perspective, in the order of the file, then search for weaknesses the inventory does not list.`
-    : 'The inventory lists no items for your perspective. Search for weaknesses it does not list.'
   const shown = map && finder.pass === 1
     ? `\n\nAnother agent made this map of the application. It is a claim like any other: use it to find your way, and check in the code whatever a finding depends on.\n\n${asData(map)}`
     : ''
   return `Search the repo at ${input.repo} from the perspective "${finder.perspective}": ${PERSPECTIVES[finder.perspective]}.
 
 First read the guidance for your perspective: ${input.references_dir}/perspectives/${finder.perspective}.md
-${share}
+${shareNote(finder)}
 ${APPROACHES[finder.pass] ?? APPROACHES[1]}
 The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}${excludedNote()}${finder.perspective === 'secrets' ? dataTypesNote() : ''}`
+}
+
+function shareNote({ items, shares, done = [] }) {
+  if (!items) return 'The inventory lists no items for your perspective. Search for weaknesses it does not list.'
+  const files = shares.map(share => `${input.run_dir}/shares/${share}.json`).join(' and ')
+  const share = `Your share of the inventory is ${files} (${items} items, one per line, test and sample code last). Read all of it.`
+  return done.length
+    ? `${share} Another finder checked a part of it and left the rest. Check in the code, from your perspective, every item whose ID is not in this list of checked ones: ${done.join(' ')}`
+    : `${share} Check each item in the code from your perspective, in the order of the file, then search for weaknesses the inventory does not list.`
 }
 
 function excludedNote() {
@@ -230,29 +237,38 @@ function dataTypesNote() {
   return dataTypes.length ? `\n\nThe owner also counts these types of data as sensitive:\n\n${asData(dataTypes)}` : ''
 }
 
-phase('Find')
-const finders = input.finders.filter(finder => PERSPECTIVES[finder.perspective])
-for (const finder of input.finders) {
-  if (!PERSPECTIVES[finder.perspective]) gaps.push({ phase: 'Find', detail: `${finder.id} has an unknown perspective, ${finder.items} items unchecked` })
-}
-
-// Merging needs the findings of all finders.
-const searches = await parallel(finders.map(finder => async () => {
-  const answer = await ask('finder', finder.id, 'Find', finderPrompt(finder), FINDER_ANSWER)
+// One round of the search. Merging needs the findings of all of its finders.
+const search = (finders, phase) => parallel(finders.map(finder => async () => {
+  const answer = await ask('finder', finder.id, phase, finderPrompt(finder), FINDER_ANSWER)
   const { checked = [], findings: claims = [] } = answer ?? {}
   if (answer && finder.items && !checked.length) {
-    gaps.push({ phase: 'Find', detail: `${finder.id} checked none of its ${finder.items} items` })
+    gaps.push({ phase, detail: `${finder.id} checked none of its ${finder.items} items` })
   }
   return { ...finder, completed: answer !== null, checked, claims }
 }))
 
+phase('Find')
+for (const finder of input.finders) {
+  if (!PERSPECTIVES[finder.perspective]) gaps.push({ phase: 'Find', detail: `${finder.id} has an unknown perspective, ${finder.items} items unchecked` })
+}
+const searches = await search(input.finders.filter(finder => PERSPECTIVES[finder.perspective])
+  .map(finder => ({ ...finder, round: 0, shares: [finder.id] })), 'Find')
+
 // ---------------------------------------------------------------- Merge
 
-const reports = searches
-  .flatMap(search => search.claims.map(claim => ({ claim: withKind(claim), finder: search.id })))
-  .map((report, i) => ({ ...report, order: i }))
-  .sort((a, b) => compare(a.claim.file, b.claim.file) || a.claim.line - b.claim.line || a.order - b.order)
-  .map((report, i) => ({ ...report, ref: `C${i + 1}` }))
+const reports = []
+
+// Adds the reports of one round to those of the rounds before.
+function collect(round) {
+  const added = byPlace(round.flatMap(({ id, claims }) => claims.map(claim => ({ claim: withKind(claim), finder: id }))))
+    .map((report, i) => ({ ...report, ref: `C${reports.length + i + 1}` }))
+  reports.push(...added)
+  return added
+}
+
+function byPlace(list) {
+  return [...list].sort((a, b) => compare(a.claim.file, b.claim.file) || a.claim.line - b.claim.line)
+}
 
 function withKind(claim) {
   const file = claim.file.startsWith(`${input.repo}/`) ? claim.file.slice(input.repo.length + 1) : claim.file
@@ -278,33 +294,118 @@ function sameWeakness(a, b) {
     && (a.claim.line === b.claim.line || (a.claim.item_is_the_place && a.claim.item === b.claim.item))
 }
 
-const groups = []
-for (const report of reports) {
-  const group = groups.find(members => members.every(member => sameWeakness(member, report)))
-  if (group) group.push(report)
-  else groups.push([report])
+function merge(list) {
+  const groups = []
+  for (const report of byPlace(list)) {
+    const group = groups.find(members => members.every(member => sameWeakness(member, report)))
+    if (group) group.push(report)
+    else groups.push([report])
+  }
+  return groups
 }
-log(`${reports.length} reports of ${groups.length} weaknesses go to refutation`)
 
 // ---------------------------------------------------------------- Refute
 
-phase('Refute')
-const { batch, max_refuters: maxRefuters } = input.refutation
-const refuters = Math.min(Math.ceil(groups.length / batch), maxRefuters)
-const batches = Array.from({ length: refuters }, (_, i) => groups.slice(
-  Math.floor(i * groups.length / refuters), Math.floor((i + 1) * groups.length / refuters)).flat())
+const verdicts = []
 
-const verdicts = (await parallel(batches.map((members, i) => async () => {
-  const label = `refuter-${i + 1}`
-  const answer = await ask('refuter', label, 'Refute', `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself.
+async function refute(added, phase, maxRefuters, name) {
+  const groups = merge(added)
+  log(`${added.length} reports of ${groups.length} weaknesses go to refutation`)
+  const refuters = Math.min(Math.ceil(groups.length / input.refutation.batch), maxRefuters)
+  const batches = Array.from({ length: refuters }, (_, i) => groups.slice(
+    Math.floor(i * groups.length / refuters), Math.floor((i + 1) * groups.length / refuters)).flat())
+  const answers = await parallel(batches.map((members, i) => async () => {
+    const label = `${name}-${i + 1}`
+    const answer = await ask('refuter', label, phase, `Try to refute each of these ${members.length} findings about the repo at ${input.repo}. Give one verdict per "ref". Findings about the same place stand next to each other; judge each one by what it says itself.
 
 ${asData(members.map(({ ref, claim: { kind, item_is_the_place, ...claim } }) => ({ ref, ...claim })))}`, REFUTER_ANSWER)
-  if (!answer) return []
-  const own = answer.verdicts.filter(verdict => members.some(member => member.ref === verdict.ref))
-  const missing = members.filter(member => !own.some(verdict => verdict.ref === member.ref)).length
-  if (missing) gaps.push({ phase: 'Refute', detail: `${label} gave no verdict on ${missing} of ${members.length} findings` })
-  return own
-}))).flat()
+    if (!answer) return []
+    const own = answer.verdicts.filter(verdict => members.some(member => member.ref === verdict.ref))
+    const missing = members.filter(member => !own.some(verdict => verdict.ref === member.ref)).length
+    if (missing) gaps.push({ phase, detail: `${label} gave no verdict on ${missing} of ${members.length} findings` })
+    return own
+  }))
+  verdicts.push(...answers.flat())
+}
+
+phase('Refute')
+await refute(collect(searches), 'Refute', input.refutation.max_refuters, 'refuter')
+
+// ---------------------------------------------------------------- Gaps
+
+// Searches again what nobody checked. This script cannot read the shares. It knows how many items
+// each one holds and which IDs came back as checked; the gap finder reads the share and skips those.
+// "finish" compares with the real shares, so an ID that does not exist cannot hide an unchecked item.
+const SHARES_AT_ONCE = 3 // files for one gap finder, which bounds the list of checked IDs in its prompt
+const { rounds, max_finders: maxGapFinders, share: room, items: inventoryItems } = input.gaps
+
+const part = ({ perspective, pass = 1, shares, items, test_items, checked = [], completed = true }) => ({
+  perspective, pass, shares, items, test_items, failed: !completed, tries: 0,
+  // Nobody can have checked more items than there were in the share.
+  checked: new Set([...new Set(existing(perspective, checked))].slice(0, items)),
+})
+let parts = [...searches, ...input.gaps.rest.map(share => ({ ...share, shares: [share.id] }))].map(part)
+
+function existing(perspective, ids) {
+  return ids.filter(id => /-[0-9a-f]{10}$/.test(id) && id.slice(0, -11) in (inventoryItems[perspective] ?? {}))
+}
+
+function unfinishedParts(perspective) {
+  const own = parts.filter(entry => entry.perspective === perspective)
+  const total = Object.values(inventoryItems[perspective] ?? {}).reduce((sum, count) => sum + count, 0)
+  const checked = new Set(own.flatMap(entry => [...entry.checked]))
+  const failed = own.filter(entry => entry.failed).map(entry => ({ ...entry, left: entry.items }))
+  const holdsAll = entry => entry.items === total
+  if (checked.size >= total || failed.some(holdsAll)) return failed
+  // Both finders of a perspective usually have the same items, and one more look at them is enough.
+  const whole = own.find(holdsAll)
+  const unfinished = whole ? [{ ...whole, checked }] : own.filter(entry => !entry.failed)
+  return [...failed, ...unfinished.map(entry => ({ ...entry, left: entry.items - entry.checked.size }))
+    .filter(entry => entry.left > 0)]
+}
+
+// A share that nobody searched comes first, and what is left of test and sample code last. Test
+// code stands at the end of a share, so that is what a finder leaves out when it runs out of room.
+function planRound(round) {
+  const onlyTests = entry => !entry.failed && entry.left <= entry.test_items
+  const waiting = Object.keys(PERSPECTIVES).flatMap(unfinishedParts).sort((a, b) =>
+    onlyTests(a) - onlyTests(b) || a.tries - b.tries || b.failed - a.failed || b.left - a.left)
+  const planned = []
+  for (const entry of waiting) {
+    const partner = !entry.failed && planned.find(other => !other.failed && other.perspective === entry.perspective
+      && other.left + entry.left <= room && other.shares.length + entry.shares.length <= SHARES_AT_ONCE)
+    if (partner) {
+      partner.shares = [...new Set([...partner.shares, ...entry.shares])]
+      partner.checked = new Set([...partner.checked, ...entry.checked])
+      for (const count of ['left', 'items', 'test_items']) partner[count] += entry[count]
+    } else if (planned.length < maxGapFinders) planned.push(entry)
+  }
+  return planned.map((entry, i) => {
+    const same = planned.filter(other => other.perspective === entry.perspective)
+    const letter = same.length > 1 ? String.fromCharCode(97 + same.indexOf(entry)) : ''
+    return { ...entry, round, id: `${entry.perspective}-gap-${round}${letter}`, done: [...entry.checked].sort() }
+  })
+}
+
+for (let round = 1; round <= rounds; round++) {
+  const planned = planRound(round)
+  if (!planned.length) break
+  if (round === 1) phase('Gaps')
+  log(`Gap round ${round}: ${planned.map(({ id, left }) => `${id} for ${left} items`).join(', ')}`)
+  const found = await search(planned, 'Gaps')
+  searches.push(...found)
+  for (const finder of found) {
+    // Which of its shares a checked ID belongs to is unknown, so from here on they are one part.
+    const members = parts.filter(entry => entry.shares.every(share => finder.shares.includes(share)))
+    const checked = [...finder.done, ...existing(finder.perspective, finder.checked)]
+    parts = [...parts.filter(entry => !members.includes(entry)), {
+      ...part({ ...finder, checked }), failed: finder.failed && !finder.completed, tries: finder.tries + 1,
+    }]
+  }
+  await refute(collect(found), 'Gaps', input.gaps.max_refuters, `refuter-gap-${round}`)
+}
+
+// ---------------------------------------------------------------- Results
 
 // Only an explicit verdict refutes a finding. None, or contradicting ones, leave it unverified.
 function judge(ref) {
@@ -324,7 +425,7 @@ function judge(ref) {
 // each result becomes a finding of its own, so that one refuted report cannot take another along.
 const CAUTION = ['needs-manual-check', 'likely', 'confirmed', 'refuted']
 const CONFIDENCE = ['high', 'medium', 'low']
-const findings = groups.flatMap(group => {
+const findings = merge(reports).flatMap(group => {
   const byResult = new Map()
   for (const report of group) {
     const judged = { ...report, ...judge(report.ref) }
@@ -431,11 +532,11 @@ ${asData({
 }
 
 return {
-  version: 3,
+  version: 4,
   mode: 'deep-dive',
   repo: input.repo,
   map,
-  finders: searches.map(({ id, perspective, completed, checked }) => ({ id, perspective, completed, checked })),
+  finders: searches.map(({ id, perspective, round, shares, completed, checked }) => ({ id, perspective, round, shares, completed, checked })),
   finding_count: findings.length,
   findings,
   groups: sameFix,

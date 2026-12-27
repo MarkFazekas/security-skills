@@ -19,6 +19,10 @@ SHARE = 150        # items that one finder can open and trace with care
 MAX_FINDERS = 20
 MAX_REFUTERS = 8
 REFUTATION_BATCH = 8  # places per refuter, until MAX_REFUTERS makes the batches larger
+# Afterwards, what nobody checked is searched again. These limits are for each round.
+GAP_ROUNDS = 2
+MAX_GAP_FINDERS = 3
+MAX_GAP_REFUTERS = 2
 
 
 def divide(items):
@@ -65,3 +69,19 @@ def divide(items):
                 "items": share,
             })
     return finders
+
+
+def rest(items, finders):
+    """Returns shares of the items that no finder got, as { id, perspective, items }, for the gap search.
+
+    Application code comes first. There are no more shares than all gap rounds together can search.
+    """
+    given = {(finder["perspective"], item["id"]) for finder in finders for item in finder["items"]}
+    parts = []
+    for perspective in PASSES:
+        left = sorted((item for item in items if perspective in item["perspectives"]
+                       and (perspective, item["id"]) not in given), key=lambda item: item["test_code"])
+        parts += [{"perspective": perspective, "items": left[start:start + SHARE]} for start in range(0, len(left), SHARE)]
+    parts.sort(key=lambda part: (part["items"][0]["test_code"], -len(part["items"])))
+    return [{"id": f"{part['perspective']}-rest-{number}", **part}
+            for number, part in enumerate(parts[:GAP_ROUNDS * MAX_GAP_FINDERS], 1)]

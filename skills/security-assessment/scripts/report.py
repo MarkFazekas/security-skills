@@ -216,6 +216,7 @@ def limits(data):
         "",
         f"- Inventory checks done: {coverage['checked']} of {coverage['checks']}, for {coverage['items']} items; "
         "some items need a check from several perspectives (the rest: `coverage.unchecked` in the findings file)",
+        f"- Further rounds over what the first search left unchecked: {coverage['gap_rounds']}",
         f"- Checks given to no finder because of the limit on finders: {len(left_out)}, "
         f"of which {tests(left_out)} in test or sample code",
         f"- Files and folders not read or read in part: {len(coverage['not_read'])} "

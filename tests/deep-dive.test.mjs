@@ -173,7 +173,10 @@ test('a map that is too long is cut, and the report says so', async t => {
 })
 
 test('a failed finder leaves the findings of the others, and its items unchecked', async t => {
-  const broken = { 'injection-1': null, 'secrets-1': { findings: 'none' }, 'ai-1': 'I refuse.' }
+  const broken = {
+    'injection-1': null, 'secrets-1': { findings: 'none' }, 'ai-1': 'I refuse.',
+    ...Object.fromEntries(['injection', 'secrets', 'ai'].flatMap(name => [1, 2].map(round => [`${name}-gap-${round}`, null]))),
+  }
   const others = finders({ 'resource-exhaustion-2': [quadraticRegex] })
   const run = await assess(t, { sample, agents: {
     finder: request => request.label in broken ? broken[request.label] : others(request), refuter: rules('likely'),
@@ -182,13 +185,13 @@ test('a failed finder leaves the findings of the others, and its items unchecked
   assert.deepEqual(run.findings.gaps.map(gap => gap.detail.split(' ')[0]).sort(), Object.keys(broken).sort())
   assert.deepEqual(run.findings.coverage.unchecked.map(item => item.perspective), ['injection', 'injection'])
   assert.match(run.report, /^- injection: NOT SEARCHED/m)
-  assert.match(run.report, /^- ai: .*2 finders, 1 failed$/m)
+  assert.match(run.report, /^- ai: .*4 finders, 3 failed$/m)
 })
 
 const regexes = n => `import re\n${'re.compile("a+$")\n'.repeat(n)}`
 
 test('a large share is divided between finders, and what the limit cuts is unchecked', async t => {
-  const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`pkg${i % 20}/m${i}.py`, regexes(100)]))
+  const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`pkg${i}/m.py`, regexes(100)]))
   // Every finder claims all items; only those in its share count.
   const finder = ({ inventory }) => ({ checked: inventory.items.map(item => item.id), findings: [] })
   const run = await assess(t, { files, agents: { finder } })
@@ -196,24 +199,25 @@ test('a large share is divided between finders, and what the limit cuts is unche
   assert.ok(run.calls.every(call => call.prompt.length < 5000))
   const { size } = run.args
   assert.equal(size.finders, 20)
-  assert.deepEqual([size.agents_at_least, size.agents_at_most], [21, 30])
+  // The mapper, 20 finders and 6 gap finders; at most also 8 and 4 refuters and the rater.
+  assert.deepEqual([size.agents_at_least, size.agents_at_most], [27, 40])
   assert.equal(run.calls.length, size.agents_at_least)
   const { coverage } = run.findings
-  assert.deepEqual([coverage.items, coverage.unchecked.length, size.checks_not_assigned], [4000, 2200, 2200])
+  assert.deepEqual([coverage.items, coverage.unchecked.length, size.checks_not_assigned], [4000, 1300, 2200])
   assert.ok(coverage.unchecked.every(item => !item.assigned))
   const [line] = run.report.match(/^- regex .*$/m)
-  assert.match(line, /2200 of 4000/)
+  assert.match(line, /1300 of 4000/)
   assert.match(line, /`pkg\d+` \d+.*and \d+ more/)
-  assert.match(run.report, /given to no finder.*: 2200, of which 0 in test/)
+  assert.match(run.report, /given to no finder.*: 1300, of which 0 in test/)
   assert.ok(run.report.length < 6000)
 })
 
 test('test code comes last, adds no finder and is listed when there is no room for it', async t => {
   const run = await assess(t, { files: {
     'tests/test_a.py': regexes(400), 'app.py': regexes(200), 'web/form.spec.ts': 'eval(x)\n',
-  }, agents: { finder: reports() } })
+  }, agents: { finder: request => /-gap-/.test(request.label) ? null : reports()(request) } })
   assert.equal(run.args.size.finders, 12)
-  const shares = readdirSync(join(run.runDir, 'shares')).filter(name => name.startsWith('resource-exhaustion'))
+  const shares = readdirSync(join(run.runDir, 'shares')).filter(name => /^resource-exhaustion-\d/.test(name))
     .map(name => readJson(join(run.runDir, 'shares', name)).items)
   assert.equal(shares.length, 4)
   for (const items of shares) {
@@ -224,7 +228,7 @@ test('test code comes last, adds no finder and is listed when there is no room f
   const { unchecked } = run.findings.coverage
   // 100 of 400 fit into the first round; the second goes the other way round and takes 100 others.
   assert.equal(unchecked.length, 200)
-  assert.ok(unchecked.every(item => item.file === 'tests/test_a.py' && item.test_code && !item.assigned))
+  assert.ok(unchecked.every(item => item.file === 'tests/test_a.py' && item.test_code))
   assert.match(run.report, /^- regex .*200 of 600, 200 in test or sample code/m)
 })
 

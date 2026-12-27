@@ -27,8 +27,8 @@ import repo_profile
 import report
 import shares
 
-ARGUMENTS_VERSION = 4
-RESULT_VERSION = 3
+ARGUMENTS_VERSION = 5
+RESULT_VERSION = 4
 SKILL = Path(__file__).resolve().parent.parent
 PLUGIN = SKILL.parent.parent
 
@@ -38,7 +38,7 @@ CLAIM_FIELDS = (
 )
 # Values that the workflow makes or that come from a fixed list. Only free text can hold a secret.
 FIXED_FIELDS = {"mode", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
-                "evidence_basis", "perspective", "phase"}
+                "evidence_basis", "perspective", "phase", "shares"}
 
 
 def prepare(repo, ignore_profile=False):
@@ -61,21 +61,33 @@ def prepare(repo, ignore_profile=False):
     write_json(run_dir / "profile.json", profile)
     finders = shares.divide(listed["items"])
     (run_dir / "shares").mkdir()
-    for finder in finders:
-        items = [{key: item[key] for key in ("id", "kind", "file", "line", "test_code")} for item in finder["items"]]
-        write_json(run_dir / "shares" / f"{finder['id']}.json", {**finder, "items": items})
+    rest = shares.rest(listed["items"], finders)
+    for share in finders + rest:
+        items = [{key: item[key] for key in ("id", "kind", "file", "line", "test_code")} for item in share["items"]]
+        write_json(run_dir / "shares" / f"{share['id']}.json", {**share, "items": items})
     assigned = {(finder["perspective"], item["id"]) for finder in finders for item in finder["items"]}
     checks = [(perspective, item) for item in listed["items"] for perspective in item["perspectives"]]
     matching = any(not document["problem"] for document in profile["decisions"])
     left_out = [item for perspective, item in checks if (perspective, item["id"]) not in assigned]
+    kinds = {perspective: Counter(item["kind"] for item in listed["items"] if perspective in item["perspectives"])
+             for perspective in shares.PASSES}
+    gap_agents = shares.GAP_ROUNDS * (shares.MAX_GAP_FINDERS + shares.MAX_GAP_REFUTERS)
+
+    def counted(share):
+        return {**share, "items": len(share["items"]), "test_items": sum(item["test_code"] for item in share["items"])}
+
     return {
         "version": ARGUMENTS_VERSION,
         "repo": str(repo),
         "run_dir": str(run_dir),
         "references_dir": str(SKILL / "references"),
-        "finders": [{**finder, "items": len(finder["items"])} for finder in finders],
+        "finders": [counted(finder) for finder in finders],
         "profile": profile,
         "refutation": {"batch": shares.REFUTATION_BATCH, "max_refuters": shares.MAX_REFUTERS},
+        "gaps": {
+            "rounds": shares.GAP_ROUNDS, "max_finders": shares.MAX_GAP_FINDERS, "max_refuters": shares.MAX_GAP_REFUTERS,
+            "share": shares.SHARE, "items": kinds, "rest": [counted(share) for share in rest],
+        },
         "size": {
             "inventory_items": len(listed["items"]),
             "in_test_code": sum(item["test_code"] for item in listed["items"]),
@@ -83,8 +95,9 @@ def prepare(repo, ignore_profile=False):
             "checks_not_assigned": len(left_out),
             "checks_not_assigned_in_test_code": sum(item["test_code"] for item in left_out),
             "finders": len(finders),
-            "agents_at_least": len(finders) + 1,
-            "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + 1 + matching,
+            # What the first round leaves out is certain to be searched afterwards.
+            "agents_at_least": len(finders) + 1 + len(rest),
+            "agents_at_most": len(finders) + 1 + shares.MAX_REFUTERS + gap_agents + 1 + matching,
         },
     }
 
@@ -112,7 +125,7 @@ def finish(run_dir, result_file=None):
     assigned = [read_json(path) for path in sorted((run_dir / "shares").glob("*.json"))]
     ran = {finder["id"] for finder in result["finders"]}
     lost = [{"phase": "Find", "detail": f"{finder['id']} is missing from the result"}
-            for finder in assigned if finder["id"] not in ran]
+            for finder in assigned if "pass" in finder and finder["id"] not in ran]
     created = datetime.now(timezone.utc)
     built, ids = build_findings(result["findings"], repo, listed["items"])
     # The quotes were cleaned with the result, so they are compared with the cleaned lines of the documents.
@@ -355,14 +368,18 @@ def anchor(finding, repo, lines_of_items, cleaner):
 
 def build_coverage(finders, assigned, listed):
     """An item is checked for a perspective when a finder that had it in its share says so."""
-    share = {finder["id"]: {item["id"] for item in finder["items"]} for finder in assigned}
-    checked = {(finder["perspective"], item) for finder in finders
-               for item in finder["checked"] if item in share.get(finder["id"], ())}
-    given = {(finder["perspective"], item) for finder in assigned for item in share[finder["id"]]}
+    items_of = {share["id"]: {(share["perspective"], item["id"]) for item in share["items"]} for share in assigned}
+    given = {check for share in assigned if "pass" in share for check in items_of[share["id"]]}
+    checked = set()
+    for finder in finders:
+        own = {check for share in finder["shares"] for check in items_of.get(share, ())}
+        given |= own
+        checked |= own & {(finder["perspective"], item) for item in finder["checked"]}
     completed = {finder["id"] for finder in finders if finder["completed"]}
+    searched = [share for share in assigned if "pass" in share] + [finder for finder in finders if finder["round"]]
     by_perspective = {}
     for perspective in shares.PASSES:
-        own = [finder["id"] for finder in assigned if finder["perspective"] == perspective]
+        own = [finder["id"] for finder in searched if finder["perspective"] == perspective]
         by_perspective[perspective] = {
             "finders": own, "failed": [finder for finder in own if finder not in completed],
             "items": 0, "checked": 0, "by_kind": defaultdict(lambda: {"items": 0, "checked": 0}),
@@ -385,6 +402,7 @@ def build_coverage(finders, assigned, listed):
         "items": len(listed["items"]),
         "checks": sum(counts["items"] for counts in by_perspective.values()),
         "checked": sum(counts["checked"] for counts in by_perspective.values()),
+        "gap_rounds": max((finder["round"] for finder in finders), default=0),
         "by_perspective": by_perspective,
         "unchecked": unchecked,
         "not_read": listed["not_read"],

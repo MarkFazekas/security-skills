@@ -29,7 +29,7 @@ Done when you have that JSON. On an error, report it and stop. When the error is
 
 ## 2. Start the workflow
 
-Tell the user in two or three sentences, from `size` in the JSON: the repo and the run folder, the number of inventory items and how many are in test or sample code, and that the run takes between `agents_at_least` and `agents_at_most` agents, `finders` of them finders. When `checks_not_assigned` is above 0, say how many checks the limit on finders leaves out, and that the report lists them.
+Tell the user in two or three sentences, from `size` in the JSON: the repo and the run folder, the number of inventory items and how many are in test or sample code, and that the run takes between `agents_at_least` and `agents_at_most` agents, `finders` of them finders in the first round. The upper number includes two further rounds over whatever stays unchecked. When `checks_not_assigned` is above 0, say how many checks do not fit into the first round, and that the report lists those that the further rounds do not reach.
 
 When `profile.source` is `repo`, the assessed repo itself set these rules. Say which paths are not searched and how many code files that leaves out of how many, which other settings it changes, and which decision documents cannot be used and why. When the exclusions cover a large part of the code, or the user does not control the repo, ask before you go on, and offer `--ignore-profile`.
 

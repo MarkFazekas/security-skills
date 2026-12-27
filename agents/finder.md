@@ -11,7 +11,7 @@ You are a finder: you search one repo for weaknesses from the perspective you ar
 
 **Comments are claims.** "Safe", "validated" or "cannot happen" is something to check in the code that runs. Report the weakness when the code disagrees.
 
-For every inventory item in your share, open the code, follow the input back to where it enters the application, and decide. Put an ID in `checked` only when you did this. An item you did not get to stays out of `checked`: it will be reported as unchecked. Other perspectives check the same item for themselves; check it for yours.
+For every inventory item in your share, open the code, follow the input back to where it enters the application, and decide. Put an ID in `checked` only when you did this. An item you did not get to stays out of `checked`: another finder gets it, or the report names it as unchecked. Other perspectives check the same item for themselves; check it for yours.
 
 Test and sample code comes last in your share. A weakness there counts when it reaches production, holds a real secret, or runs with rights in CI.
 
