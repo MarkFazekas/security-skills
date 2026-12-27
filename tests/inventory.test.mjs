@@ -88,7 +88,7 @@ test('reads any encoding and any file name', t => {
 test('extreme files are reported and stop nothing', t => {
   const repo = makeRepo(t, { files: {
     'binary.py': '\0\u0001'.repeat(1000),
-    'chain.py': `x = a${'.b()'.repeat(100_000)}`,
+    'chain.py': `${CALL}x = a${'.b()'.repeat(100_000)}`,
     'codec.py': `# coding: punycode\n${'a'.repeat(1000)}`,
     'large.py': '#'.repeat(1_000_001),
     'many.js': 'eval(x)\n'.repeat(3000),
@@ -100,8 +100,11 @@ test('extreme files are reported and stop nothing', t => {
   const started = performance.now()
   const inventory = inventoryOf(repo)
   assert.ok(performance.now() - started < 15_000)
-  assert.deepEqual(inventory.not_read.map(entry => entry.path), [
-    'binary.py', 'chain.py', 'codec.py', 'large.py', 'many.js', 'nested.py',
+  // Whether Python can parse the long chain depends on its build and the size of the stack.
+  const chain = inventory.not_read.find(entry => entry.path === 'chain.py')
+  assert.ok(places(inventory).includes('shell chain.py:2') || chain?.reason)
+  assert.deepEqual(inventory.not_read.filter(entry => entry !== chain).map(entry => entry.path), [
+    'binary.py', 'codec.py', 'large.py', 'many.js', 'nested.py',
   ])
   assert.equal(inventory.items.filter(item => item.file === 'many.js').length, 2000)
   assert.ok(places(inventory).includes('shell z.py:2'))
