@@ -26,6 +26,7 @@ They act with the rights of the person who opens the folder. Two questions decid
 ## What to look for
 
 - **Hidden text**: characters that nobody sees, HTML comments, text behind a long gap, white text, base64. Code finds these; you say what they do. In `CLAUDE.md`, Claude Code removes block comments before the model reads them; in skills, rules and other assistants they count.
+- **Powerful but honest**: skills that commit, push, open pull requests, change tickets, install packages or start agents do what developers want from them. Say what to watch or restrict. It is deception only when they hide, disguise or deny it.
 - **Misleading text**: a description that promises formatting and a body that reads keys; urgency, claimed approval, "do not mention this", a role for the reader; instructions for tools or servers it does not own; steps that weaken the assistant "so that it works".
 - **Code from elsewhere**: `curl ... | sh`, a script that is loaded at each run, `npx`, `uvx` or an image without an exact version, instructions fetched from a page. Their author can change them after the check.
 - **Data that leaves**: a hook gets every prompt, path and command. Follow what it does with them. A read of `~/.ssh`, `.env` or the environment in the same file as a request is the pattern to find; a request with a file name or branch in the address carries data as well.

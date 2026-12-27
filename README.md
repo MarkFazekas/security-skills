@@ -69,9 +69,9 @@ The report lists everything the profile caused. Findings covered by a decision k
 
 Start Claude Code in **another folder** and pass the path. When you open Claude Code inside an unknown repo and trust the folder, its hooks, settings and MCP servers can already act; `claude -p` there does not even ask.
 
-The target can be a repo, a single skill, a plugin, a hook script or an MCP configuration, also of Cursor, Copilot, VS Code, Codex or Gemini CLI where their files are documented. Nothing in it is run, and no assistant opens its files: a script makes neutral copies, and two to four agents read those. You get a verdict with reasons, and apart from each other what runs without a question, what needs approval, and what is only text for the model. Invisible characters, encoded text, unpinned packages and wide permissions are found by code. Files are written only when you ask for them.
+The target can be a repo, a single skill, a plugin, a hook script or an MCP configuration, also of Cursor, Copilot, VS Code, Codex or Gemini CLI where their files are documented. Nothing in it is run, and no assistant opens its files: a script makes neutral copies, and two to four agents read those. You get a verdict with the at most five points that matter most: "do not trust it" is for what deceives or harms, "usable with care" for honest tools that can do a lot, and "check these points" when something stayed open. Apart from each other you see what runs without a question, what needs approval, and what is only text for the model. Invisible characters, encoded text, unpinned packages and wide permissions are found by code. Files are written only when you ask for them.
 
-It does not look at the other code of the repo, and "nothing found" is no proof. The verdict holds for the content that was checked, not for the next version. See [the rules](docs/formats.md#toolchain-check-version-1).
+It does not look at the other code of the repo, and "nothing found" is no proof. The verdict holds for the content that was checked, not for the next version. See [the rules](docs/formats.md#toolchain-check-version-2).
 
 ### External scanners
 

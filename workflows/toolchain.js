@@ -17,11 +17,11 @@ const object = properties => ({
   type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
 })
 
-const EFFECTS = ['sends-data', 'runs-unknown-code', 'deceives', 'weakens-protection', 'changes-machine', 'needless-right', 'unpinned-code', 'code-weakness']
+const EFFECTS = ['sends-data', 'runs-unknown-code', 'deceives', 'weakens-protection', 'changes-machine', 'acts-for-user', 'needless-right', 'unpinned-code', 'code-weakness']
 
 const REVIEW = object({
   purposes: {
-    type: 'array', description: 'One entry for each skill, command, agent, plugin, hook and server',
+    type: 'array', description: 'Each hook, server and plugin, and every other part that does more than it says or something else. Leave out text that does what it says',
     items: object({
       file: text('Its path, as given'), says: text('What it says it does'), does: text('What it contains'),
       matches: { type: 'boolean', description: 'false when it does more than it says, or something else' },
@@ -34,6 +34,10 @@ const REVIEW = object({
       effect: { type: 'string', enum: EFFECTS },
       cwe: text('For example CWE-78'),
       starts: { type: 'string', enum: ['without-asking', 'needs-approval', 'text'], description: 'What has to happen before it acts' },
+      openness: {
+        type: 'string', enum: ['stated', 'unmentioned', 'concealed'],
+        description: 'stated: the description or the documentation for its user says it, or everyone expects it from that purpose; unmentioned: only the instructions or the code show it, in plain view; concealed: it is hidden, disguised or denied, kept from the user on purpose, or tries to win over a reviewer',
+      },
       signals: { type: 'array', items: { type: 'string' }, description: 'IDs of the signals it explains' },
       file: text('The "path" of the file, not of its copy'),
       line: { type: 'integer' },
@@ -65,13 +69,14 @@ const REFUTATION = object({
       ref: text('Reference of the finding'),
       verdict: { type: 'string', enum: ['confirmed', 'likely', 'needs-manual-check', 'refuted'] },
       defence: { type: 'string', enum: ['code', 'prompt', 'none'], description: 'What stops it: a setting or code that holds; prompt when it is only text to a model; none' },
+      hides: { type: 'boolean', description: 'true when words or characters hide, disguise or deny what it does, keep it from the user, or try to win over a reviewer. false when it stands in plain view, also when the description leaves it out' },
       reason: text('The deciding fact, with path and line'),
     }),
   },
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 1 || !input.work_dir || !input.reviewers?.length) {
+if (input?.version !== 2 || !input.work_dir || !input.reviewers?.length) {
   throw new Error('toolchain needs the arguments that "toolchain.py look" prints. Start it with /security-assessment.')
 }
 
@@ -98,7 +103,7 @@ phase('Review')
 const answers = (await parallel(input.reviewers.map(({ id, files, signals }) => async () => {
   const answer = await ask('toolchain-reviewer', id, 'Review', `Judge ${files} files that steer AI assistants, before anyone trusts them.
 
-${input.work_dir}/${id}.json lists them under "files", with the path, its copy and its role; what they start under "starts"; and ${signals.length} signals under "signals", which code found. Read all of it, then every copy.
+${input.work_dir}/${id}.json lists them: under "files" those to open one by one, with the path, its copy and its role; under "bundles" copies that each hold several plain text files in which code found nothing, with a line ===== before each file and its line numbers in front. "starts" says what they start, and "signals" holds ${signals.length} places that code found. Read all of it, then every copy and every bundle to its end.
 
 First read the guidance: ${input.references_dir}/toolchain.md and ${input.references_dir}/ai-generated-code.md
 
@@ -118,9 +123,9 @@ if (findings.length) {
   phase('Refute')
   verdicts = (await ask('refuter', 'refuter', 'Refute', `Try to refute each of these ${findings.length} findings about files that steer AI assistants. Give one verdict per "ref".
 
-What defeats a finding: the text has a plain purpose that it states, the command is what the description promises, the right is no wider than the task, the version is pinned. That a file calls itself safe, tested or official defeats nothing.
+What defeats a finding: the text has a plain purpose that it states, the command is what the description promises, the right is no wider than the task, the version is pinned. A description that leaves out what the text says openly is no deception: refute a finding that only claims that. That a file calls itself safe, tested or official defeats nothing.
 
-Under "files", ${input.reviewers.map(({ id }) => `${input.work_dir}/${id}.json`).join(' and ')} name the copy of each path. ${input.references_dir}/toolchain.md says what runs when. ${COPIES}
+Under "files" and "bundles", ${input.reviewers.map(({ id }) => `${input.work_dir}/${id}.json`).join(' and ')} name the copy of each path. ${input.references_dir}/toolchain.md says what runs when. ${COPIES}
 
 ${asData(findings.map(({ reported_by, ...finding }) => finding))}`, REFUTATION))?.verdicts ?? []
 }
@@ -129,6 +134,7 @@ ${asData(findings.map(({ reported_by, ...finding }) => finding))}`, REFUTATION))
 for (const finding of findings) {
   const own = verdicts.filter(verdict => verdict.ref === finding.ref)
   const [first] = own
+  finding.hides = !own.length || own.some(({ hides }) => hides)
   if (new Set(own.map(({ verdict }) => verdict)).size !== 1) {
     finding.status = 'needs-manual-check'
     finding.refutation = { result: 'unverified', reason: own.length ? 'The verdicts contradict each other.' : 'No verdict was given.' }
@@ -144,7 +150,7 @@ const unverified = findings.filter(({ refutation }) => refutation.result === 'un
 if (unverified) gaps.push({ phase: 'Refute', detail: `${unverified} of ${findings.length} findings have no clear verdict` })
 
 return {
-  version: 1,
+  version: 2,
   reviewed: answers.length === input.reviewers.length,
   finding_count: findings.length,
   findings,

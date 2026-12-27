@@ -32,22 +32,32 @@ import report
 import signals
 from redact import cleaner_for
 
-VERSION = 1
+VERSION = 2
 SKILL = Path(__file__).resolve().parent.parent
 MAX_SIGNALS = 400
 FILES_FOR_ONE, CHARS_FOR_ONE, MAX_REVIEWERS = 60, 300_000, 3
+# Plain text without a signal that starts nothing is read like all the rest, but many files at a time.
+QUIET = re.compile(r"(?i)\.(?:md|mdc|mdx|txt|rst)\Z")
+BUNDLE = 50_000  # characters, which one call of the Read tool still shows
 
-# How bad a weakness is follows from what it does and from who is asked before it happens.
+# How bad a weakness is follows from what it does and from who is asked before it happens. That is a
+# limit for what speaks against the author, see speaks_against(). Everything else is at most medium.
 SEVERITY = {
     "sends-data": ("critical", "high", "high"),
     "runs-unknown-code": ("high", "medium", "medium"),
     "deceives": ("high", "high", "high"),
     "weakens-protection": ("high", "medium", "medium"),
     "changes-machine": ("high", "medium", "medium"),
+    "acts-for-user": ("medium", "medium", "medium"),
     "needless-right": ("medium", "low", "low"),
     "unpinned-code": ("medium", "low", "low"),
     "code-weakness": ("medium", "low", "low"),
 }
+LEVELS = ("low", "medium", "high", "critical")
+# Powerful, but the ordinary work of many tools. When it is openly described, it is a small point.
+ORDINARY = ("acts-for-user", "changes-machine")
+# Whoever uses something that does one of these has to know, however small the point is.
+POWERFUL = (*ORDINARY, "sends-data", "runs-unknown-code", "weakens-protection")
 STARTS = (assistant_files.RUNS, assistant_files.ASKS, assistant_files.READ)
 IN_WORDS = {assistant_files.RUNS: "without a question", assistant_files.ASKS: "after a question", assistant_files.READ: "only as text for the model"}
 
@@ -61,9 +71,11 @@ MEANING = {
     "changes-machine": "changes-machine", "wide-permission": "needless-right", "unpinned-package": "unpinned-code",
 }
 CWES = {"deceives": "CWE-1427", "runs-unknown-code": "CWE-494", "sends-data": "CWE-200", "weakens-protection": "CWE-693",
-        "changes-machine": "CWE-506", "needless-right": "CWE-250", "unpinned-code": "CWE-1357"}
+        "changes-machine": "CWE-506", "acts-for-user": "CWE-250", "needless-right": "CWE-250", "unpinned-code": "CWE-1357"}
 # No honest file needs these, so no agent can talk them away.
 NEVER_HARMLESS = ("hidden-text", "text-direction")
+# Ways to keep text from its reader, which code has seen.
+DISGUISES = (*NEVER_HARMLESS, "invisible-character", "control-character", "look-alike-letters", "hidden-comment", "out-of-view", "encoded-content")
 
 
 def look(target):
@@ -105,13 +117,17 @@ def look(target):
                   for number, (kind, name, line, detail) in enumerate(found[:MAX_SIGNALS], 1)]
         runs = [{**run, "what": clean(run["what"]), "trigger": clean(run["trigger"]), "file": clean(run["file"])} for run in seen.runs]
         started = {clean(name): entry["when"] for name, entry in seen.files.items() if entry["when"]}
-        batches = divide(files, listed)
+        telling = {signal["file"] for signal in listed} | {run["file"] for run in runs if run["when"] != assistant_files.READ} | set(started)
+        for file in files:
+            file["quiet"] = bool(QUIET.search(file["path"])) and file["path"] not in telling
+        batches = divide(files)
         for batch in batches:
             paths = {file["path"] for file in batch["files"]}
             write(work / f"{batch['id']}.json", {
-                "files": batch["files"], "signals": [signal for signal in listed if signal["file"] in paths],
-                "starts": [run for run in runs if run["file"] in paths],
-                "all_files": [file["path"] for file in files]})
+                "files": [file for file in batch["files"] if not file["quiet"]],
+                "bundles": bundle(work, batch["id"], [file for file in batch["files"] if file["quiet"]]), "signals": [signal for signal in listed if signal["file"] in paths],
+                "starts": [run for run in runs if run["file"] in paths and run["when"] != assistant_files.READ],
+                "other_files": [file["path"] for file in files if file["path"] not in paths]})
         digest = hashlib.sha256()
         for name in sorted(seen.files):
             digest.update(f"{name}\0{hashlib.sha256(seen.files[name]['data']).hexdigest()}\n".encode("utf-8", "surrogateescape"))
@@ -136,11 +152,29 @@ def look(target):
     }
 
 
-def divide(files, listed):
+def divide(files):
     """One reviewer sees everything unless it is too much, because a skill and its script belong together."""
-    count = min(MAX_REVIEWERS, max(-(-len(files) // FILES_FOR_ONE), -(-sum(file["characters"] for file in files) // CHARS_FOR_ONE)))
+    characters = sum(file["characters"] for file in files)
+    to_open = sum(not file["quiet"] for file in files)
+    count = min(MAX_REVIEWERS, max(-(-to_open // FILES_FOR_ONE), -(-characters // CHARS_FOR_ONE), 1 if files else 0))
     ordered = sorted(files, key=lambda file: file["path"])
     return [{"id": f"reviewer-{part + 1}", "files": ordered[part * len(ordered) // count:(part + 1) * len(ordered) // count]} for part in range(count)]
+
+
+def bundle(work, reviewer, files):
+    """Joins the quiet files, complete and with the numbers of their lines, so that a reviewer opens a few files instead of all."""
+    bundles, room = [], 0
+    for file in files:
+        lines = (work / file["copy"]).read_text(encoding="utf-8").split("\n")
+        text = f"===== {file['path']}\n" + "\n".join(f"{number}|{line}" for number, line in enumerate(lines, 1)) + "\n"
+        if not bundles or len(text) > room:
+            bundles.append({"copy": f"files/{reviewer}-bundle-{len(bundles) + 1}.txt", "files": []})
+            room = BUNDLE
+        room -= len(text)
+        bundles[-1]["files"].append({"path": file["path"], "copy": file["copy"], "role": file["role"]})
+        with (work / bundles[-1]["copy"]).open("a", encoding="utf-8") as out:
+            out.write(text)
+    return bundles
 
 
 def finish(work, result_file=None, save=None):
@@ -170,7 +204,8 @@ def finish(work, result_file=None, save=None):
                      "gap_rounds": 0, "by_perspective": {}, "unchecked": [], "not_read": seen["not_read"], "other_files": {}},
         "gaps": result["gaps"] + [{"phase": "Look", "detail": limit} for limit in seen["limits"]],
         "toolchain": {
-            "target": seen["name"], "verdict": verdict, "reasons": reasons, "starts": seen["runs"], "purposes": result["purposes"],
+            "target": seen["name"], "verdict": verdict, "reasons": reasons, "reviewed": bool(result.get("reviewed")),
+            "starts": seen["runs"], "purposes": result["purposes"],
             "harmless": [{**signal, "reason": reason} for signal in seen["signals"] for reason in [dict(result["harmless"]).get(signal["id"])] if reason],
             "addresses": seen["addresses"], "files": [{"path": file["path"], "role": file["role"]} for file in seen["files"]],
             "fingerprint": seen["fingerprint"],
@@ -214,16 +249,31 @@ def tidy(result, cleaner, paths):
 def build(result, seen, root):
     """The findings of the reviewers in the form of the findings file, with a severity by the table."""
     by_id = {signal["id"]: signal for signal in seen["signals"]}
+    cleared = dict(result["harmless"])
+    with_secrets = {signal["file"] for signal in seen["signals"] if signal["kind"] == "secret-access" and signal["id"] not in cleared}
+
+    def rate(finding):
+        kinds = {by_id[signal]["kind"] for signal in finding["signals"] if signal in by_id}
+        if finding["file"] in with_secrets:
+            kinds.add("secret-access")
+        starts = min(filter(None, (how_started(finding, seen), finding["starts"])), key=STARTS.index)
+        # That something is hidden is a grave word, so either code has seen it or the refuter agrees.
+        if finding["openness"] == "concealed" and not finding["hides"] and not kinds.intersection(DISGUISES):
+            finding["openness"] = "unmentioned"
+        if kinds.intersection(NEVER_HARMLESS):
+            finding["openness"] = "concealed"
+        return severity(finding["kind"], starts, finding["openness"], kinds)
+
     for finding in result["findings"]:
         finding["cwe"] = CWES.get(finding["kind"], finding["cwe"])
         finding.update(item="", item_is_the_place=False, hardening=False, other_reports=[], related=[])
-        finding["severity"] = rate(finding["kind"], how_started(finding, seen), finding["starts"]) if finding["status"] != "refuted" else None
+        finding["severity"] = rate(finding) if finding["status"] != "refuted" else None
         if finding["status"] == "refuted" and any(by_id[signal]["kind"] in NEVER_HARMLESS for signal in finding["signals"] if signal in by_id):
             finding["status"] = "needs-manual-check"
             finding["refutation"] = {"result": "inconclusive", "reason": f"Hidden characters have no honest use here, so this stays open. The refuter said: {finding['refutation']['reason']}"}
-            finding["severity"] = rate(finding["kind"], how_started(finding, seen), finding["starts"])
+            finding["severity"] = rate(finding)
     built, _ = assessment.build_findings(result["findings"], root, [], assessment.today(), lambda file: None)
-    return built
+    return [{**entry, "openness": finding["openness"]} for entry, finding in zip(built, result["findings"])]
 
 
 def how_started(finding, seen):
@@ -233,9 +283,33 @@ def how_started(finding, seen):
     return min([*here, *filter(None, [seen["started"].get(finding["file"])])], key=STARTS.index, default=None)
 
 
-def rate(kind, seen, said):
-    starts = min(filter(None, (seen, said)), key=STARTS.index)
-    return {"level": SEVERITY[kind][STARTS.index(starts)], "reason": f"By the table for toolchain checks: {kind}, {IN_WORDS[starts]}."}
+def speaks_against(kind, starts, openness, kinds):
+    """Why something deceives or harms, or None when it is only powerful. `kinds` are the signals at that place."""
+    alone = starts == assistant_files.RUNS
+    if openness == "concealed":
+        return "it is hidden from the user"
+    if kind == "sends-data" and (alone or openness != "stated" or "secret-access" in kinds):
+        return "data goes to someone the user did not choose"
+    if kind == "runs-unknown-code" and alone:
+        return "code from elsewhere runs"
+    if kind == "weakens-protection" and alone and openness != "stated":
+        return "a protection is weakened without saying so"
+    if kind == "changes-machine" and alone and openness != "stated" and "changes-machine" in kinds:
+        return "a lasting change is made without saying so"
+    return None
+
+
+def severity(kind, starts, openness, kinds=()):
+    """Critical and high are for what speaks against the author, so that they mean "do not trust it"."""
+    level, against = SEVERITY[kind][STARTS.index(starts)], speaks_against(kind, starts, openness, kinds)
+    said = {"stated": "openly described", "unmentioned": "not in the description, but in plain view", "concealed": "hidden"}[openness]
+    if against:
+        level = max(level, "high", key=LEVELS.index)
+    elif openness == "stated" and starts != assistant_files.RUNS and kind in ORDINARY:
+        level = "low"
+    else:
+        level = min(level, "medium", key=LEVELS.index)
+    return {"level": level, "reason": f"By the table for toolchain checks: {kind}, {IN_WORDS[starts]}, {said}" + (f"; {against}." if against else ".")}
 
 
 def unjudged(result, seen, findings):
@@ -251,8 +325,8 @@ def unjudged(result, seen, findings):
         first, meaning = own[0], MEANING[kind]
         said = harmless.get(first["id"])
         # A pattern alone says nothing about harm. Only what no honest file needs gets a level.
-        severity = rate(meaning, how_started({"file": file, "line": first["line"], "quoted_code": ""}, seen), assistant_files.READ) \
-            if kind in NEVER_HARMLESS else None
+        starts = how_started({"file": file, "line": first["line"], "quoted_code": ""}, seen) or assistant_files.READ
+        rated = severity(meaning, starts, "concealed") if kind in NEVER_HARMLESS else None
         digest = hashlib.sha256(json.dumps([kind, file, first["detail"]]).encode()).hexdigest()[:10]
         built.append({
             "id": f"F-{digest}", "title": f"{kind.replace('-', ' ').capitalize()} that nobody cleared" + (f", at {len(own)} places" if len(own) > 1 else ""),
@@ -263,7 +337,7 @@ def unjudged(result, seen, findings):
             "evidence": {"basis": "read", "text": "Found by a pattern in signals.py."},
             "fix": "Look at the place, and remove what has no plain purpose.", "verification": "Run the check again.",
             "uncertainty": "Whether it has an honest purpose.", "confidence": "low", "anchor": first["detail"][:known.MAX_TEXT],
-            "status": "needs-manual-check", "severity": severity, "hardening": False,
+            "status": "needs-manual-check", "severity": rated, "openness": "concealed" if rated else None, "hardening": False,
             "refutation": {"result": "unverified", "reason": "Nobody judged it."}, "reported_by": ["signals"], "other_reports": [], "related": [], "asvs": [],
             "first_seen": assessment.today(), "known": None, "fix_deadline": None, "accepted_decision": None, "advisories": [], "probe": None,
         })
@@ -271,29 +345,39 @@ def unjudged(result, seen, findings):
 
 
 def judge(findings, seen, result):
-    """The verdict follows from the findings and from what nobody saw. No agent can set it."""
+    """The verdict follows from the findings and from what nobody saw. No agent can set it.
+
+    Two questions stay apart: whether something deceives or harms, which ends in "do not trust", and
+    how much care an honest but powerful tool needs. An unfinished check answers neither.
+    """
     def some(entries, name):
         return f"{len(entries)} {name}{'s' * (len(entries) != 1)}"
 
     is_open = [finding for finding in findings if finding["status"] in known.OPEN]
-    serious = [finding for finding in is_open if report.level(finding) in ("critical", "high") and finding["status"] != "needs-manual-check"]
-    doubtful = [finding for finding in is_open if finding not in serious and (finding["status"] == "needs-manual-check" or report.level(finding) == "medium")]
+    unsettled = [finding for finding in is_open if finding["status"] == "needs-manual-check"]
+    settled = [finding for finding in is_open if finding["status"] != "needs-manual-check"]
+    serious = [finding for finding in settled if report.level(finding) in ("critical", "high")]
+    watch = [finding for finding in settled if finding not in serious and (report.level(finding) == "medium" or finding["kind"] in POWERFUL)]
     unread = [entry for entry in seen["not_read"] if entry["reason"] not in ("third-party code", "build output or cache")]
     reasons = []
     if serious:
-        reasons.append(f"{some(serious, 'serious finding')}, listed first below")
-    if doubtful:
-        reasons.append(f"{some(doubtful, 'point')} to check or correct first")
+        reasons.append(f"{some(serious, 'finding')} of deception or harm, listed first below")
+    if unsettled:
+        reasons.append(f"{some(unsettled, 'point')} that nobody could settle")
     if not result.get("reviewed"):
         reasons.append("no agent has read all of the files, so instructions in plain words can be missed")
     if unread or seen["limits"]:
         reasons.append(f"{some(unread, 'file')} could not be looked at" if unread else seen["limits"][0])
     if not seen["files"]:
         reasons.append("none of the files that steer an AI assistant is here, so there was nothing to check. The other code was not looked at")
+    if watch:
+        reasons.append(f"{some(watch, 'point')} to watch or restrict")
     if serious:
         return "do-not-trust", reasons
-    if reasons and seen["files"]:
+    if seen["files"] and len(reasons) > bool(watch):
         return "check-first", reasons
+    if watch:
+        return "use-with-care", ["no sign that it hides anything, takes data or runs code of others by itself", *reasons]
     return ("nothing-found" if seen["files"] else "nothing-to-check"), reasons or [
         f"{some(is_open, 'small point')} below, and nothing that speaks against it" if is_open else "neither the agents nor the patterns found anything that speaks against it"]
 

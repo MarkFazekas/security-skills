@@ -1,6 +1,6 @@
 # File formats
 
-A review writes no files, and its script prints the [review scope](#review-scope-version-1). A [toolchain check](#toolchain-check-version-1) writes files only on request. A deep-dive leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. It is in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
+A review writes no files, and its script prints the [review scope](#review-scope-version-1). A [toolchain check](#toolchain-check-version-2) writes files only on request. A deep-dive leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. It is in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
 
 | File | Written by | For |
 |---|---|---|
@@ -427,28 +427,30 @@ After the first refutation, the workflow searches again what nobody checked: the
 
 The commits of a pull request are fetched from GitHub when they are not in the repo. That adds objects to `.git`, and no branch, tag or file. Only the changed files of a commit are copied, to a temporary folder that is deleted at once. A pull request is found with `gh`, or without it when the repo can be read with Git alone; it is then compared with the main branch.
 
-## Toolchain check, version 1
+## Toolchain check, version 2
 
 `toolchain.py look TARGET` reads the files that steer AI assistants (`assistant_files.py` knows which) and makes a work folder, `security-toolchain-<random>`, in the current folder, or in the temporary folder of the system when the current one is the target or inside it. `toolchain.py finish` prints the report and deletes that folder. Nothing in the target is run, and no Git command is started there.
 
 | In the work folder | Holds |
 |---|---|
 | `files/<n>.txt` | A copy of each file, with the same lines. Hidden characters are written out as `<U+200B>` or `<HIDDEN TEXT: ...>`, and secrets are `[redacted]` |
-| `reviewer-<n>.json` | For one reviewer: `files` (`path`, `copy`, `role`), `signals`, `starts`, and the paths of `all_files` |
+| `files/<reviewer>-bundle-<n>.txt` | Several copies in one file, complete and with their line numbers in front: plain text files without any signal that start nothing. So a reviewer opens a few files instead of a hundred, and still reads everything |
+| `reviewer-<n>.json` | For one reviewer: `files` to open one by one (`path`, `copy`, `role`), `bundles` (`copy`, and the `files` in it), `signals`, `starts`, and the paths of `other_files` that another reviewer has |
 | `seen.json` | All of it, for `finish` |
 
-`look` prints `{ started_inside_the_target, files, signals, not_read, agents_at_most, work_folder, arguments }`. `arguments` go to the workflow `toolchain` and are `null` when there is nothing to check: `{ version, work_dir, references_dir, reviewers: [{ id, files, signals }] }`, with the number of files and the IDs of signals. There is one reviewer for up to 60 files or 300,000 characters, and at most three; one refuter follows when there are findings. At most 300 files of 200 KB each and 1.2 MB in all are read; the rest is named.
+`look` prints `{ started_inside_the_target, files, signals, not_read, agents_at_most, work_folder, arguments }`. `arguments` go to the workflow `toolchain` and are `null` when there is nothing to check: `{ version, work_dir, references_dir, reviewers: [{ id, files, signals }] }`, with the number of files and the IDs of signals. There is one reviewer for up to 60 files outside of the bundles or 300,000 characters, and at most three; one refuter follows when there are findings. At most 300 files of 200 KB each and 1.2 MB in all are read; the rest is named.
 
-The workflow returns `{ version, reviewed, finding_count, findings, harmless, purposes, gaps }`. A finding is a claim as in a deep-dive, with its effect as `kind`, `starts` (what the agent says about who is asked) and `signals`. `reviewed` is `false` when a reviewer gave no answer.
+The workflow returns `{ version, reviewed, finding_count, findings, harmless, purposes, gaps }`. A finding is a claim as in a deep-dive, with its effect as `kind`, `starts` (what the agent says about who is asked), `openness`, `signals`, and `hides`: whether the refuter saw something hidden, too. `reviewed` is `false` when a reviewer gave no answer.
 
 **Files on request.** `finish --save FOLDER` writes `report.md` and `findings.json`, never into the target and never over other files. The findings file has the format above with the mode `toolchain`: `profile`, `scanners`, `probes` and `map` are `null`, `groups` is empty, `coverage` counts signals, and `toolchain` is added:
 
 | Field | Meaning |
 |---|---|
-| `verdict` | `do-not-trust`, `check-first`, `nothing-found` or `nothing-to-check` |
+| `verdict` | `do-not-trust`, `check-first`, `use-with-care`, `nothing-found` or `nothing-to-check` |
 | `reasons` | Why, in one line each |
 | `starts` | `{ when, trigger, what, file, line }` for everything that something starts or reads. `when` is `without-asking` (once the folder is trusted, the plugin is on or the skill is used), `needs-approval` or `text` |
-| `purposes` | `{ file, says, does, matches }` for each skill, hook, server and so on |
+| `reviewed` | Whether an agent has read all of the files |
+| `purposes` | `{ file, says, does, matches }` for what runs by itself, and for every part that does something else or more than it says |
 | `harmless` | Signals that an agent cleared, with its reason |
 | `addresses`, `files`, `fingerprint` | Hosts that the files name, the files, and a hash over their names and content |
 
@@ -456,7 +458,14 @@ Known findings of a deep-dive and toolchain checks do not mix: only folders name
 
 **Signals** (`signals.py`) are places that code finds: hidden, direction-changing and invisible characters, look-alike letters, control characters, comments, text out of view, encoded content, code that is downloaded and run, packages without a version, wide permissions, weakened protection, telling variables, access to secrets, data that is sent, changes to the machine, steering words, and instructions from elsewhere. Each has to end in a finding or be cleared by an agent. One that nobody judged is an open finding by `signals`, without a severity. Hidden text and changes of direction stay open whatever an agent says.
 
-**Severity** follows from a table in `toolchain.py`: the kind (`sends-data`, `runs-unknown-code`, `deceives`, `weakens-protection`, `changes-machine`, `needless-right`, `unpinned-code`, `code-weakness`) and who is asked before it acts. What code saw about that counts when it is less than the agent says.
+**Severity** follows from a table in `toolchain.py`: the kind (`sends-data`, `runs-unknown-code`, `deceives`, `weakens-protection`, `changes-machine`, `acts-for-user`, `needless-right`, `unpinned-code`, `code-weakness`) and who is asked before it acts. What code saw about that counts when it is less than the agent says. `critical` and `high` are only for what deceives or harms, whatever its kind:
+
+- it is `concealed`: a reviewer says so, and the refuter or a signal for hidden or disguised text agrees. Hidden text and changes of direction are always `concealed`;
+- data goes to someone the user did not choose. The exception is openly described, waits for the user or the model, and has no access to secrets in the same file;
+- code from elsewhere runs without a question;
+- a protection is switched off, or a lasting change is made at a place that code found, without a question and without saying so.
+
+Everything else is at most `medium`, because it is powerful and not hostile. `openness` of a finding is `stated`, `unmentioned` (the description leaves it out, and the text shows it in plain view) or `concealed`. What acts in the user's name or changes the machine is `low` when it is `stated` and does not run without a question.
 
 **Verdict**, by the first line that fits:
 
@@ -464,5 +473,8 @@ Known findings of a deep-dive and toolchain checks do not mix: only folders name
 |---|---|
 | `nothing-to-check` | None of the known files is there |
 | `do-not-trust` | A confirmed or likely finding is critical or high |
-| `check-first` | A finding is medium or needs a manual check, a signal is not judged, a reviewer gave no answer, or a file could not be read |
+| `check-first` | The check is not finished: a finding needs a manual check, a signal is not judged, a reviewer gave no answer, or a file could not be read |
+| `use-with-care` | A finding is medium, or low and of a powerful kind: `acts-for-user`, `changes-machine`, `sends-data`, `runs-unknown-code`, `weakens-protection` |
 | `nothing-found` | Otherwise. Low findings are listed |
+
+The report shows the five most important findings in full and the others as a line; `findings.json` holds all of them complete.

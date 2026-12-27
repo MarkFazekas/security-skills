@@ -33,6 +33,8 @@ SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", None: 
 MINOR = ("low", "info")
 TITLE = 200  # characters of a title in a line
 PART_OF_A_SKILL = "when the skill leads the model to it"  # as assistant_files.py writes it
+SHOWN_POINTS = 5  # findings that a toolchain check shows in full
+OPENNESS = {"stated": "openly described", "unmentioned": "in plain view, but not in the description", "concealed": "hidden from the user"}
 SHOWN_STARTS = 40  # entries of one kind in a toolchain check
 SHORT_TITLE = 80  # where the finding is described above
 SHOWN_QUESTION = 400  # characters of what is not certain about a finding in a line
@@ -144,7 +146,7 @@ def render(data):
 
 
 VERDICTS = {
-    "do-not-trust": "Do not trust it", "check-first": "Check these points before you use it",
+    "do-not-trust": "Do not trust it", "check-first": "Check these points before you use it", "use-with-care": "Usable with care",
     "nothing-found": "Nothing found that speaks against it", "nothing-to-check": "There was nothing to check",
 }
 STARTS = {
@@ -166,13 +168,14 @@ def render_toolchain(data):
     ]
     is_open = [finding for finding in ordered if finding["status"] not in CLOSED]
     judged = [finding for finding in is_open if finding["severity"] or finding["reported_by"] != ["signals"]]
-    for finding in judged:
+    for finding in judged[:SHOWN_POINTS]:
         location, flow = finding["location"], finding.get("flow")
         lines += [
             f"### {plain(finding['title'])}", "",
             f"- **ID:** {code(finding['id'])}, {SEVERITIES[level(finding)]}, {STATUSES[finding['status']]}",
             f"- **Weakness:** {plain(finding['kind'])}, {plain(finding['cwe'])}",
             f"- **Location:** {code(str(location['file']) + ':' + str(location['line']))}",
+            *([f"- **How open it is:** {OPENNESS[finding['openness']]}"] if finding.get("openness") else []),
             "- **Quoted text:** data from the checked files\n\n" + block(finding["quoted_code"]),
             f"- **Why it matters:** {plain(finding['cause'])}",
             *([f"- **Attack path:** {' → '.join(plain(flow[part]) or 'not named' for part in ('source', 'path', 'effect'))}"] if flow else []),
@@ -181,6 +184,9 @@ def render_toolchain(data):
         ]
     if not judged:
         lines += ["None.", ""]
+    if len(judged) > SHOWN_POINTS:
+        rest = judged[SHOWN_POINTS:]
+        lines += [f"## {number(len(rest), 'further point')}", "", "Less important than those above.", "", *map(line_of, rest), ""]
     if len(judged) < len(is_open):
         lines += ["## Found by a pattern, judged by nobody", "", "Each may be harmless. Look at the place.", "",
                   *(line_of(finding) + f": {code(finding['quoted_code'].split(chr(10))[0][:TITLE])}" for finding in is_open if finding not in judged), ""]
@@ -194,7 +200,8 @@ def render_toolchain(data):
         lines += [f"- {number(len(parts), 'further file')} of the skills"] * bool(parts)
         lines += [f"- {len(own) - SHOWN_STARTS} more, in `findings.json` when it is saved"] * (len(own) > SHOWN_STARTS) + [""] * bool(own or parts)
     lines += ["## What it says and what it does", ""]
-    lines += [f"- {code(entry['file'])}{'' if entry['matches'] else ' **does not match**'}: says \"{plain(entry['says'])}\"; does: {plain(entry['does'])}" for entry in checked["purposes"]] or ["Not established."]
+    lines += [f"- {code(entry['file'])}{'' if entry['matches'] else ' **does not match**'}: says \"{plain(entry['says'])}\"; does: {plain(entry['does'])}" for entry in checked["purposes"]] or [
+        "Nothing that does more than it says was reported." if checked.get("reviewed") else "Not established."]
     refuted = [line_of(finding) + f": {plain(finding['refutation']['reason'])}" for finding in ordered if finding["status"] == "refuted"]
     lines += ["", "## Looked at and cleared", "", *(refuted + [
         f"- {code(entry['file'] + ':' + str(entry['line']))} {plain(entry['kind'].replace('-', ' '))}: {plain(entry['reason'])}" for entry in checked["harmless"]] or ["Nothing."])]

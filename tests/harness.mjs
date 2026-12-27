@@ -2,7 +2,7 @@
 // script, with scripted answers in place of the agents. See "Tests" in the README.
 import { AssertionError } from 'node:assert'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -125,8 +125,8 @@ export async function assess(t, { repo = null, sample, files, agents, options = 
 
 /**
  * Checks files that steer an AI assistant, from the look at them to the verdict. `target` is a path in the
- * repo made from `files`, `agents` works as in assess(), and a reviewer's answer gets { files, signals,
- * starts } of its list as `seen`. `workflow: false` leaves the agents out.
+ * repo made from `files`, `agents` works as in assess(), and a reviewer's answer gets { files, bundles,
+ * signals, starts } of its list as `seen`. `workflow: false` leaves the agents out.
  */
 export async function trustCheck(t, { files, target = '', cwd, agents = {}, workflow = true, save = false }) {
   const repo = makeRepo(t, { files })
@@ -137,6 +137,8 @@ export async function trustCheck(t, { files, target = '', cwd, agents = {}, work
   const options = []
   const seen = readJson(join(looked.work_folder, 'seen.json'))
   const copies = Object.fromEntries(seen.files.map(({ path, copy }) => [path, readFileSync(join(looked.work_folder, copy), 'utf8')]))
+  const bundles = Object.fromEntries(readdirSync(join(looked.work_folder, 'files')).filter(name => name.includes('bundle'))
+    .map(name => [`files/${name}`, readFileSync(join(looked.work_folder, 'files', name), 'utf8')]))
   if (workflow && looked.arguments) {
     const result = await runWorkflow('toolchain', looked.arguments, fakeAgent(agents, null, calls, mistakes))
     if (mistakes.length) throw mistakes[0]
@@ -147,7 +149,7 @@ export async function trustCheck(t, { files, target = '', cwd, agents = {}, work
   const folder = join(makeRepo(t, {}), 'saved')
   if (save) options.push('--save', folder)
   const report = await quickScript('toolchain.py', ['finish', looked.work_folder, ...options], { cwd })
-  return { repo, cwd, looked, seen, copies, calls, report, folder, findings: save ? readJson(join(folder, 'findings.json')) : null }
+  return { repo, cwd, looked, seen, copies, bundles, calls, report, folder, findings: save ? readJson(join(folder, 'findings.json')) : null }
 }
 
 function seenIn(prompt) {
