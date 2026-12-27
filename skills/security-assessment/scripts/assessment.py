@@ -20,7 +20,8 @@ from pathlib import Path
 import inventory
 import report
 
-WORKFLOW_VERSION = 1
+ARGUMENTS_VERSION = 2
+RESULT_VERSION = 1
 REFERENCES = Path(__file__).resolve().parent.parent / "references"
 
 TEXT_FIELDS = (
@@ -43,13 +44,16 @@ def prepare(repo):
     write_json(run_dir / "inventory.json", listed)
     shares = defaultdict(list)
     for item in listed["items"]:
-        shares[item["perspective"]].append(item["id"])
+        shares[item["perspective"]].append({key: item[key] for key in ("id", "kind", "file", "line")})
+    (run_dir / "shares").mkdir()
+    for perspective, items in shares.items():
+        write_json(run_dir / "shares" / f"{perspective}.json", {"perspective": perspective, "items": items})
     return {
-        "version": WORKFLOW_VERSION,
+        "version": ARGUMENTS_VERSION,
         "repo": str(repo),
         "run_dir": str(run_dir),
         "references_dir": str(REFERENCES),
-        "shares": shares,
+        "shares": {perspective: len(items) for perspective, items in shares.items()},
     }
 
 
@@ -57,7 +61,7 @@ def finish(run_dir):
     run_dir = Path(run_dir).resolve()
     listed = read_json(run_dir / "inventory.json")
     result = read_json(run_dir / "workflow-result.json")
-    if result.get("version") != WORKFLOW_VERSION:
+    if result.get("version") != RESULT_VERSION:
         raise ValueError("workflow-result.json is not a result of this workflow version")
     repo = Path(result["repo"])
     if len(result["findings"]) != result["finding_count"]:
@@ -121,13 +125,22 @@ def line_text(repo, file, line):
 
 
 def build_coverage(finders, listed):
-    checked = {item for finder in finders for item in finder["checked"]}
-    unchecked = [item for item in listed["items"] if item["id"] not in checked]
+    """An item is checked when a finder of its own perspective says so."""
+    checked = {(finder["perspective"], item) for finder in finders for item in finder["checked"]}
+    unchecked = [item for item in listed["items"] if (item["perspective"], item["id"]) not in checked]
+    left = Counter(item["kind"] for item in unchecked)
+    by_kind = {
+        kind: {"perspective": perspective, "items": items, "checked": items - left[kind]}
+        for (perspective, kind), items in sorted(
+            Counter((item["perspective"], item["kind"]) for item in listed["items"]).items())
+    }
     return {
         "items": len(listed["items"]),
         "checked": len(listed["items"]) - len(unchecked),
+        "by_kind": by_kind,
         "unchecked": unchecked,
         "not_read": listed["not_read"],
+        "other_files": listed["other_files"],
     }
 
 
@@ -136,7 +149,7 @@ def read_json(path):
 
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    path.write_text(inventory.to_json(value) + "\n", encoding="utf-8")
 
 
 def main():

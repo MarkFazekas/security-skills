@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive` with one finder, for resource exhaustion in Python regexes and the code around them. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill runs a `deep-dive` with an inventory of the whole repo and one finder, for resource exhaustion. The report lists the inventory items of the other perspectives as unchecked. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -57,5 +57,5 @@ Code in `tests/samples` is deliberately vulnerable and is never run.
 
 1. Add the perspective to `PERSPECTIVES` in `workflows/deep-dive.js`. `finders` sets how many independent finders search from it.
 2. Write its guidance in `skills/security-assessment/references/perspectives/<perspective>.md`.
-3. For new kinds of inventory items, yield them from a reader in `skills/security-assessment/scripts/inventory.py` and map each kind in `PERSPECTIVE_BY_KIND`.
-4. Add a sample and a test.
+3. For new inventory items, add rows to the tables in `skills/security-assessment/scripts/items_python.py` (syntax tree) and `items_text.py` (patterns for other languages, with bounded repeats only), or to `FILE_KINDS` in `inventory.py` for whole files. Map each new kind in `PERSPECTIVE_BY_KIND`.
+4. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.

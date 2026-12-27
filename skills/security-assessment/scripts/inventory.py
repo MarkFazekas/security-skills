@@ -3,85 +3,126 @@
 
 Usage: python3 -E inventory.py REPO
 
-Assessed code is only read as text and parsed; it is never run or imported.
+Assessed code is only read as text and parsed; it is never run or imported. Nothing in
+the repo configures the inventory: ignore files and comments have no effect on it.
 The format is described in docs/formats.md.
 """
 import argparse
-import ast
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
-import warnings
+import threading
+import time
+from bisect import bisect_left
 from collections import Counter
 from pathlib import Path
+
+from items_python import decode, python_items
+from items_text import general_items, javascript_items, markup_items, shell_script_items
 
 VERSION = 1
 
 # The perspective whose finder checks each kind of item.
 PERSPECTIVE_BY_KIND = {
+    "endpoint": "authorization",
+    "database": "injection",
+    "dynamic-code": "injection",
+    "file": "injection",
+    "html-sink": "injection",
+    "http-client": "injection",
+    "parser": "injection",
+    "shell": "injection",
     "regex": "resource-exhaustion",
+    "agent-tool": "ai",
+    "mcp-server": "ai",
+    "model-call": "ai",
+    "ci-workflow": "supply-chain",
+    "dependency-manifest": "supply-chain",
+    "docker": "supply-chain",
+    "hook": "supply-chain",
+    "instruction-file": "supply-chain",
+    "mcp-config": "supply-chain",
+    "skill": "supply-chain",
 }
 
-# Third-party and generated code. Reported as not read, except for Git's own data.
-SKIPPED_FOLDERS = {"node_modules", "site-packages", ".venv", "venv", "__pycache__"}
-
-REGEX_MODULES = {"re", "regex"}
-REGEX_FUNCTIONS = {
-    "compile", "match", "fullmatch", "search", "sub", "subn", "split", "findall", "finditer",
+# Reported as not read, except for Git's own data.
+SKIPPED_FOLDERS = {
+    **dict.fromkeys(
+        ("node_modules", "bower_components", "jspm_packages", "site-packages", "venv", ".venv", "virtualenv",
+         "vendor", "_vendor", "third_party", "third-party", ".yarn", ".pnpm-store", ".tox", ".nox", ".eggs"),
+        "third-party code"),
+    **dict.fromkeys(
+        ("__pycache__", "build", "dist", "out", "target", "coverage", "htmlcov", ".next", ".nuxt", ".output",
+         ".svelte-kit", ".turbo", ".parcel-cache", ".angular", ".gradle", ".terraform", ".cache",
+         ".mypy_cache", ".pytest_cache", ".ruff_cache"),
+        "build output or cache"),
 }
-REGEX_ARGUMENTS = {"pattern", "regex"}
 
+# Files that are an item as a whole, by their path in lower case.
+FILE_KINDS = [(kind, re.compile(rf"(?:^|/)(?:{pattern})\Z")) for kind, pattern in [
+    ("ci-workflow", r"\.github/workflows/[^/]+\.ya?ml|action\.ya?ml|\.gitlab-ci\.yml|jenkinsfile"
+                    r"|azure-pipelines\.ya?ml|\.circleci/config\.yml|bitbucket-pipelines\.yml"),
+    ("docker", r"(?:docker|container)file(?:\.(?!dockerignore)[^/]+)?|[^/]+\.(?:docker|container)file"
+               r"|(?:docker-)?compose(?:\.[^/]+)?\.ya?ml"),
+    ("dependency-manifest",
+     r"package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml"
+     r"|bun\.lockb?|deno\.jsonc?|deno\.lock|\.npmrc|\.yarnrc\.yml"
+     r"|pyproject\.toml|setup\.py|setup\.cfg|pipfile|pipfile\.lock|poetry\.lock|uv\.lock|pdm\.lock|pylock\.toml"
+     r"|[^/]*requirements[^/]*\.(?:txt|in)|requirements/[^/]+\.(?:txt|in)|environment\.ya?ml|\.pre-commit-config\.yaml"
+     r"|\.gitmodules|go\.mod|go\.sum|cargo\.toml|cargo\.lock|gemfile|gemfile\.lock|[^/]+\.gemspec"
+     r"|composer\.json|composer\.lock|pom\.xml|[^/]+\.gradle(?:\.kts)?|[^/]+\.(?:cs|fs|vb)proj"
+     r"|packages\.config|packages\.lock\.json|directory\.packages\.props|mix\.exs|mix\.lock|package\.swift"),
+    ("skill", r"skill\.md|\.claude/commands/.+\.md|\.claude-plugin/[^/]+\.json"),
+    ("hook", r"\.claude/settings(?:\.[^/]+)?\.json|hooks\.json|\.claude/hooks/.+|\.husky/[^/_][^/]*"),
+    ("mcp-config", r"\.?mcp\.json|claude_desktop_config\.json"),
+    ("instruction-file",
+     r"(?:claude|agents|gemini)(?:\.local)?\.md|\.cursorrules|\.windsurfrules|\.clinerules|\.cursor/rules/.+"
+     r"|\.windsurf/rules/.+|\.clinerules/.+|\.claude/rules/.+\.md|\.claude/output-styles/.+\.md|agents/[^/]+\.md"
+     r"|\.github/copilot-instructions\.md|\.github/(?:instructions|prompts|agents)/.+\.md|llms(?:-full)?\.txt"),
+]]
 
-def python_items(source):
-    """Yields (kind, line, text) for each item in Python source code.
+READERS = {
+    "python": python_items,
+    "javascript": javascript_items,
+    "markup": markup_items,
+    "general": general_items,
+    "shell-script": shell_script_items,
+}
+LANGUAGE_BY_ENDING = {
+    ending: language
+    for language, endings in {
+        "python": ".py .pyw",
+        "javascript": ".js .mjs .cjs .jsx .ts .mts .cts .tsx",
+        "markup": ".html .htm .xhtml .vue .svelte .astro .ejs .hbs .handlebars .mustache .njk .jinja .jinja2 .j2 "
+                  ".liquid .erb .cshtml .razor .jsp .twig .pug",
+        "general": ".java .kt .kts .scala .groovy .go .rb .php .phtml .cs .fs .vb .rs .c .h .cc .cpp .cxx .hpp .m .mm "
+                   ".swift .dart .ex .exs .erl .clj .lua .pl .pm .r .jl .nim .zig .cr .hs .ml .sol .ipynb .pyx",
+        "shell-script": ".sh .bash .zsh .ksh .fish .ps1 .psm1 .bat .cmd",
+    }.items()
+    for ending in endings.split()
+}
+LANGUAGE_BY_INTERPRETER = [
+    (re.compile(rb"#!.{0,80}\bpython"), "python"),
+    (re.compile(rb"#!.{0,80}\b(?:node|deno|bun|tsx?)\b"), "javascript"),
+    (re.compile(rb"#!.{0,80}\b(?:ruby|perl|php|lua)"), "general"),
+    (re.compile(rb"#!.{0,80}sh\b"), "shell-script"),
+]
 
-    The text identifies the item within its file and does not depend on its line.
-    """
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # the assessed code's own syntax warnings
-        tree = ast.parse(source)
-    modules, functions = set(), set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(a.asname or a.name for a in node.names if a.name in REGEX_MODULES)
-        elif isinstance(node, ast.ImportFrom) and node.module in REGEX_MODULES:
-            for alias in node.names:
-                if alias.name == "*":
-                    functions.update(REGEX_FUNCTIONS)
-                elif alias.name in REGEX_FUNCTIONS:
-                    functions.add(alias.asname or alias.name)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _is_regex(node, modules, functions):
-            yield "regex", node.lineno, ast.unparse(node)
-
-
-def _is_regex(call, modules, functions):
-    target = call.func
-    if isinstance(target, ast.Name) and target.id in functions:
-        return True
-    if (
-        isinstance(target, ast.Attribute)
-        and target.attr in REGEX_FUNCTIONS
-        and isinstance(target.value, ast.Name)
-        and target.value.id in modules
-    ):
-        return True
-    return any(
-        k.arg in REGEX_ARGUMENTS
-        and isinstance(k.value, ast.Constant)
-        and isinstance(k.value.value, str)
-        for k in call.keywords
-    )
-
-
-# File name ending -> function that yields the items in such a file.
-READERS = {".py": python_items}
+MAX_BYTES = 1_000_000
+MINIFIED = re.compile(r"\.(?:min|bundle|chunk)\.[cm]?js\Z")
+MINIFIED_BYTES, MINIFIED_LINE = 5_000, 500  # a longer file with longer lines on average is minified
+MAX_ITEMS = 2_000  # in one file
+FILE_SECONDS = 10
+TOTAL_SECONDS = 300
 
 
 def take_inventory(repo):
     repo = Path(repo).resolve()
-    items, not_read = [], []
+    items, not_read, other_files = [], [], Counter()
+    deadline = time.monotonic() + TOTAL_SECONDS
 
     def skip(path, reason):
         not_read.append({"path": path.relative_to(repo).as_posix(), "reason": reason})
@@ -89,42 +130,167 @@ def take_inventory(repo):
     def folder_error(error):
         skip(Path(error.filename), "folder cannot be opened")
 
-    for folder, subfolders, names in os.walk(repo, onerror=folder_error):
-        folder = Path(folder)
-        for name in list(subfolders):
-            if name == ".git":
-                subfolders.remove(name)
-            elif name in SKIPPED_FOLDERS:
-                subfolders.remove(name)
-                skip(folder / name, "third-party or generated code")
-            elif (folder / name).is_symlink():
-                skip(folder / name, "symbolic link")
-        for name in names:
-            path = folder / name
-            reader = READERS.get(path.suffix)
-            if reader is None:
-                continue
-            if path.is_symlink() or not path.is_file():
-                skip(path, "not a regular file")
-                continue
-            try:
-                found = list(reader(path.read_bytes()))
-            except (OSError, SyntaxError, ValueError, RecursionError, MemoryError) as error:
-                skip(path, f"cannot be parsed ({type(error).__name__})")
-                continue
-            items.extend(_with_ids(path.relative_to(repo).as_posix(), found))
+    with Reader() as reader:
+        for folder, subfolders, names in os.walk(repo, onerror=folder_error):
+            folder = Path(folder)
+            for name in sorted(subfolders):
+                reason = _skip_reason(folder / name)
+                if name == ".git" or reason:
+                    subfolders.remove(name)
+                if reason:
+                    skip(folder / name, reason)
+            for name in names:
+                path = folder / name
+                file = path.relative_to(repo).as_posix()
+                kinds = [kind for kind, pattern in FILE_KINDS if pattern.search(file.lower())]
+                language = LANGUAGE_BY_ENDING.get(path.suffix.lower())
+                if path.is_symlink() or not path.is_file():
+                    if kinds or language:
+                        skip(path, "symbolic link" if path.is_symlink() else "not a regular file")
+                    continue
+                found = [(kind, 1, "") for kind in kinds]
+                if not language and not path.suffix:
+                    language = _language_of_script(path)
+                if language and time.monotonic() > deadline:
+                    skip(path, f"the inventory stopped reading after {TOTAL_SECONDS} seconds")
+                elif language:
+                    listed, problem = reader.read(path, file, language)
+                    if len(listed) > MAX_ITEMS:
+                        problem = f"only the first {MAX_ITEMS} items are listed"
+                        listed = sorted(listed, key=lambda item: item[1])[:MAX_ITEMS]
+                    found += listed
+                    if problem:
+                        skip(path, problem)
+                elif not kinds:
+                    other_files[path.suffix.lower() or "(none)"] += 1
+                items.extend(_with_ids(file, found))
     return {
         "format": "security-assessment/inventory",
         "version": VERSION,
         "items": sorted(items, key=lambda i: (i["file"], i["line"], i["id"])),
         "not_read": sorted(not_read, key=lambda n: n["path"]),
+        "other_files": dict(sorted(other_files.items())),
     }
+
+
+def _skip_reason(folder):
+    if folder.is_symlink():
+        return "symbolic link"
+    if folder.name in SKIPPED_FOLDERS:
+        return SKIPPED_FOLDERS[folder.name]
+    if folder.name.endswith(".egg-info"):
+        return "build output or cache"
+    if os.path.lexists(folder / "pyvenv.cfg"):
+        return "third-party code"
+    return None
+
+
+def _language_of_script(path):
+    try:
+        with path.open("rb") as file:
+            start = file.read(200)
+    except OSError:
+        return None
+    return next((language for pattern, language in LANGUAGE_BY_INTERPRETER if pattern.match(start)), None)
+
+
+class Reader:
+    """Reads files in a process of its own, so that no file can stop the inventory.
+
+    Python's parser can crash on extreme code, and nothing in this process could end it
+    when it takes too long.
+    """
+
+    def __init__(self):
+        self.process = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._stop()
+
+    def read(self, path, file, language):
+        """Returns the items as (kind, line, text), and what went wrong or None."""
+        if not self.process:
+            # Started by path: "-c" or "-m" would import modules from the current folder.
+            self.process = subprocess.Popen(
+                [sys.executable, "-E", "-B", __file__, "--read-files"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="ascii",
+            )
+        timer = threading.Timer(FILE_SECONDS, self.process.kill)
+        timer.start()
+        try:
+            self.process.stdin.write(json.dumps([str(path), file, language]) + "\n")
+            self.process.stdin.flush()
+            answer = self.process.stdout.readline()
+        except OSError:
+            answer = ""
+        finally:
+            timer.cancel()
+        if not answer.endswith("\n"):
+            self._stop()
+            return [], f"reading it crashed or took more than {FILE_SECONDS} seconds"
+        return json.loads(answer)
+
+    def _stop(self):
+        if self.process:
+            self.process.kill()
+            self.process.communicate()
+            self.process = None
+
+
+def read_files():
+    """The other end of Reader: a request per line in, an answer per line out."""
+    for request in sys.stdin:
+        path, file, language = json.loads(request)
+        try:
+            answer = read_file(Path(path), file, language)
+        except (OSError, ValueError, LookupError, RecursionError, MemoryError) as error:
+            answer = [], f"cannot be read ({type(error).__name__})"
+        print(json.dumps(answer), flush=True)
+
+
+def read_file(path, file, language):
+    with path.open("rb") as opened:
+        source = opened.read(MAX_BYTES + 1)
+    if len(source) > MAX_BYTES:
+        return [], f"larger than {MAX_BYTES // 1_000_000} MB"
+    problem = None
+    if language == "python":
+        try:
+            return list(python_items(decode(source), file)), None
+        except (SyntaxError, ValueError, LookupError, RecursionError, MemoryError) as error:
+            language = "general"
+            problem = (f"cannot be parsed as Python {sys.version_info[0]}.{sys.version_info[1]} "
+                       f"({type(error).__name__}); searched with general patterns only")
+    if language == "javascript" and (MINIFIED.search(file) or (
+        len(source) > MINIFIED_BYTES and len(source) / (source.count(b"\n") + 1) > MINIFIED_LINE
+    )):
+        return [], problem or "minified or generated code"
+    text = _as_text(source)
+    line_ends = [match.start() for match in re.finditer("\n", text)]
+    found = {}
+    for kind, start, segment in READERS[language](text, file):
+        found[kind, start] = segment
+    return [(kind, bisect_left(line_ends, start) + 1, segment) for (kind, start), segment in found.items()], problem
+
+
+def _as_text(source):
+    """Any bytes give some text: what is not UTF-8 or UTF-16 is read byte by byte."""
+    if source.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return source.decode("utf-16", errors="replace")
+    try:
+        return source.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return source.decode("latin-1")
 
 
 def _with_ids(file, found):
     """Identical items in one file are told apart by their order."""
     seen = Counter()
-    for kind, line, text in sorted(found):
+    for kind, line, text in sorted(map(tuple, found)):
         seen[kind, text] += 1
         key = json.dumps([kind, file, text, seen[kind, text]])
         yield {
@@ -136,14 +302,29 @@ def _with_ids(file, found):
         }
 
 
+def to_json(value, indent=""):
+    """JSON with one line for each innermost list or object, so that long lists stay readable in parts."""
+    if not isinstance(value, (dict, list)) or not value:
+        return json.dumps(value)
+    inner = value.values() if isinstance(value, dict) else value
+    if indent and not any(isinstance(v, (dict, list)) for v in inner):
+        return json.dumps(value)
+    deeper = indent + "  "
+    if isinstance(value, dict):
+        lines = [f"{deeper}{json.dumps(k)}: {to_json(v, deeper)}" for k, v in value.items()]
+        return "{\n" + ",\n".join(lines) + f"\n{indent}}}"
+    return "[\n" + ",\n".join(deeper + to_json(v, deeper) for v in value) + f"\n{indent}]"
+
+
 def main():
+    if sys.argv[1:] == ["--read-files"]:
+        return read_files()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repo", type=Path)
     repo = parser.parse_args().repo
     if not repo.is_dir():
         parser.error(f"not a folder: {repo}")
-    json.dump(take_inventory(repo), sys.stdout, indent=2)
-    print()
+    print(to_json(take_inventory(repo)))
 
 
 if __name__ == "__main__":

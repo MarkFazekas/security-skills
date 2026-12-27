@@ -23,13 +23,13 @@ The repo is the path in the request, or else the root of the current repo. Run:
 python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/assessment.py" prepare "<repo>"
 ```
 
-It lists the inventory, makes a run folder under the repo's `docs/security/`, and prints the workflow arguments as JSON.
+It lists the inventory, makes a run folder under the repo's `docs/security/`, and prints the workflow arguments as JSON. `shares` holds the number of items by perspective. Give the command a timeout of 10 minutes; most repos take seconds.
 
 Done when you have that JSON. On an error, report it and stop.
 
 ## 2. Start the workflow
 
-Tell the user in one or two sentences: the repo, the number of inventory items, one finder plus one refuter for every eight findings, and the run folder.
+Tell the user in one or two sentences: the repo, the number of inventory items and how many of them are for `resource-exhaustion`, the only perspective with a finder in this version, one finder plus one refuter for every eight findings, and the run folder.
 
 Call the Workflow tool with `name: "security-skills:deep-dive"` and `args` set to the printed JSON, passed as an object and complete. If the Workflow tool is not available, say that a deep-dive needs dynamic workflows, which can be turned on in `/config`, and stop.
 

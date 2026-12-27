@@ -69,7 +69,7 @@ test('a refuter that fails leaves its findings unverified and is reported as a g
     await t.test(name, async t => {
       const run = await assess(t, { sample, agents: { finder: reports(quadraticRegex), refuter } })
       assert.equal(run.findings.findings[0].refutation.result, 'unverified')
-      assert.equal(run.findings.gaps.length, 1)
+      assert.equal(run.findings.gaps.filter(gap => gap.phase === 'Refute').length, 1)
       assert.match(run.report, /Quadratic regex on the comment text/)
     })
   }
@@ -87,19 +87,54 @@ test('a refuted finding stays in the findings file and is only counted in the re
 test('a finder that fails is a gap, not a clean result', async t => {
   const run = await assess(t, { sample, agents: { finder: null } })
   assert.deepEqual(run.findings.findings, [])
-  assert.match(run.findings.gaps[0].detail, /resource-exhaustion-1/)
+  assert.ok(run.findings.gaps.some(gap => gap.detail.startsWith('resource-exhaustion-1')))
   assert.equal(run.findings.coverage.checked, 0)
   assert.match(run.report, /resource-exhaustion-1/)
 })
 
 test('records which inventory items were checked', async t => {
   const run = await assess(t, { sample, agents: {
-    finder: ({ inventory }) => ({ checked: [inventory.items[0].id, 'regex-invented'], findings: [] }),
+    finder: ({ share }) => ({ checked: [share.items[0].id, 'regex-invented'], findings: [] }),
   } })
-  const { items, checked, unchecked } = run.findings.coverage
-  assert.deepEqual([items, checked], [2, 1])
-  assert.deepEqual(unchecked.map(item => `${item.file}:${item.line}`), ['comments.py:9'])
-  assert.match(run.report, /1 of 2/)
+  const { items, checked, unchecked, by_kind } = run.findings.coverage
+  assert.deepEqual([items, checked], [4, 1])
+  assert.deepEqual(unchecked.map(item => `${item.file}:${item.line}`), ['comments.py:9', 'json.py:4', 'startup_job.py:4'])
+  assert.deepEqual(by_kind.regex, { perspective: 'resource-exhaustion', items: 2, checked: 1 })
+  assert.match(run.report, /1 of 4/)
+  assert.match(run.report, /^- regex .*1 of 2: `comments\.py:9`$/m)
+})
+
+test('items of a perspective without a finder are reported as unchecked, whatever a finder claims', async t => {
+  const run = await assess(t, { files: {
+    'app/main.py': '@app.get("/")\ndef index(): ...\n', 'Dockerfile': 'FROM scratch\n', 'broken.py': 'def (:\n',
+    'node_modules/x/index.js': 'eval(x)\n', 'logo.png': '',
+  }, agents: { finder: reports() } })
+  const { coverage, gaps } = run.findings
+  assert.deepEqual([coverage.items, coverage.checked], [2, 0])
+  assert.deepEqual(coverage.unchecked.map(item => [item.kind, item.perspective]), [
+    ['docker', 'supply-chain'], ['endpoint', 'authorization'],
+  ])
+  assert.ok(gaps.some(gap => /no finder for perspective authorization/.test(gap.detail)))
+  assert.match(run.report, /^- endpoint .*1 of 1: `app\/main\.py:1`$/m)
+  assert.match(run.report, /^- docker .*1 of 1: `Dockerfile:1`$/m)
+  assert.match(run.report, /`broken\.py`/)
+  assert.match(run.report, /`node_modules`/)
+  assert.deepEqual(coverage.other_files, { '.png': 1 })
+})
+
+test('thousands of items stay out of the arguments and a lost one shows as unchecked', async t => {
+  const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
+    [`pkg${i % 20}/m${i}.py`, `import re\n${'re.compile("a+$")\n'.repeat(100)}`]))
+  const run = await assess(t, { files, agents: {
+    finder: ({ share }) => ({ checked: share.items.slice(0, 1000).map(item => item.id), findings: [] }),
+  } })
+  assert.ok(JSON.stringify(run.args).length < 2000)
+  assert.ok(run.calls.every(call => call.prompt.length < 4000))
+  assert.deepEqual([run.findings.coverage.items, run.findings.coverage.unchecked.length], [4000, 3000])
+  const [line] = run.report.match(/^- regex .*$/m)
+  assert.match(line, /3000 of 4000/)
+  assert.match(line, /`pkg\d+` \d+.*and \d+ more/)
+  assert.ok(run.report.length < 5000)
 })
 
 test('a finding keeps its ID when the code around it moves', async t => {

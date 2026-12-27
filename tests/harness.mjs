@@ -38,8 +38,8 @@ export function makeRepo(t, { sample, files = {} }) {
  * Assesses a repo from inventory to report.
  *
  * `agents` maps an agent name (a file in agents/) to its scripted answer: a value, or a
- * function of { prompt, label, inventory, call }, where `call` counts that agent's calls
- * from 0. null stands for an agent that died; a thrown error for a failed call.
+ * function of { prompt, label, inventory, share, call }, where `share` is the content of the
+ * share file that a finder's prompt names and `call` counts that agent's calls from 0. null stands for an agent that died; a thrown error for a failed call.
  */
 export async function assess(t, { sample, files, agents }) {
   const repo = makeRepo(t, { sample, files })
@@ -50,7 +50,7 @@ export async function assess(t, { sample, files, agents }) {
   writeFileSync(join(args.run_dir, 'workflow-result.json'), JSON.stringify(result))
   script('assessment.py', ['finish', args.run_dir], { cwd: repo })
   return {
-    repo, runDir: args.run_dir, inventory, calls,
+    repo, runDir: args.run_dir, args, inventory, calls,
     findings: readJson(join(args.run_dir, 'findings.json')),
     report: readFileSync(join(args.run_dir, 'report.md'), 'utf8'),
   }
@@ -67,13 +67,18 @@ function fakeAgent(answers, inventory, calls) {
     const call = calls.filter(c => c.agent === name).length
     calls.push({ agent: name, label: opts.label, prompt })
     const answer = typeof answers[name] === 'function'
-      ? await answers[name]({ prompt, label: opts.label, inventory, call })
+      ? await answers[name]({ prompt, label: opts.label, inventory, share: shareIn(prompt), call })
       : answers[name]
     if (answer === null) return null
     const problem = mismatch(answer, opts.schema, 'answer')
     if (problem) throw new Error(`${name} gave up after invalid output: ${problem}`)
     return structuredClone(answer)
   }
+}
+
+function shareIn(prompt) {
+  const path = prompt.match(/\/\S*\/shares\/[\w-]+\.json/)?.[0]
+  return path ? readJson(path) : { items: [] }
 }
 
 /** Runs a workflow script under the limits of the real runtime: no imports, files, clock or randomness. */

@@ -63,7 +63,7 @@ const REFUTER_ANSWER = object({
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 1 || !input.repo || !input.shares) {
+if (input?.version !== 2 || !input.repo || !input.shares) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -86,12 +86,12 @@ async function ask(name, label, phase, prompt, schema) {
 const asData = value =>
   `<data-from-assessed-repo>\n${JSON.stringify(value, null, 2).replace(/</g, '\\u003c')}\n</data-from-assessed-repo>`
 
-function finderPrompt(perspective, share) {
+function finderPrompt(perspective, items) {
   return `Search the repo at ${input.repo} for this kind of weakness: ${PERSPECTIVES[perspective].task}.
 
 First read the guidance for your perspective: ${input.references_dir}/perspectives/${perspective}.md
-Your share of the inventory is every item with "perspective": "${perspective}" in ${input.run_dir}/inventory.json (${share.length} items). Check each one in the code, then search for weaknesses the inventory does not list.
-The search is independent of earlier assessments: apart from that inventory file, leave ${input.repo}/docs/security unread.`
+${items ? `Your share of the inventory is ${input.run_dir}/shares/${perspective}.json (${items} items, one per line). Read all of it, in parts when it is long. Check each item in the code, then search for weaknesses the inventory does not list.` : 'The inventory lists no items for your perspective. Search for weaknesses it does not list.'}
+The search is independent of earlier assessments: apart from that share, leave ${input.repo}/docs/security unread.`
 }
 
 function refuterPrompt(batch) {
@@ -101,16 +101,16 @@ ${asData(batch.map(({ ref, claim }) => ({ ref, ...claim })))}`
 }
 
 phase('Find')
-for (const perspective of Object.keys(input.shares)) {
-  if (!PERSPECTIVES[perspective]) gaps.push({ phase: 'Find', detail: `no finder for perspective ${perspective}` })
+for (const [perspective, items] of Object.entries(input.shares)) {
+  if (!PERSPECTIVES[perspective]) gaps.push({ phase: 'Find', detail: `no finder for perspective ${perspective}, ${items} items unchecked` })
 }
 const finders = Object.entries(PERSPECTIVES).flatMap(([perspective, { finders }]) =>
   Array.from({ length: finders }, (_, i) => ({ id: `${perspective}-${i + 1}`, perspective })))
 
 // Every finding is needed before refutation, because it is refuted in batches.
 const searches = await parallel(finders.map(finder => async () => {
-  const share = input.shares[finder.perspective] ?? []
-  const answer = await ask('finder', finder.id, 'Find', finderPrompt(finder.perspective, share), FINDER_ANSWER)
+  const items = input.shares[finder.perspective] ?? 0
+  const answer = await ask('finder', finder.id, 'Find', finderPrompt(finder.perspective, items), FINDER_ANSWER)
   return { ...finder, completed: answer !== null, checked: answer?.checked ?? [], claims: answer?.findings ?? [] }
 }))
 

@@ -57,6 +57,7 @@ test('text from the assessed repo cannot leave its field in the report', async t
     .replace(/(`+)[^\n]*?[^`\n]\1(?!`)$/gm, 'CODE')
   assert.deepEqual(outsideFences.match(/^#+ .*/gm).filter(line => !line.startsWith('### ')), [
     '# Security assessment', '## Summary', '## Findings', '## Limits of this assessment',
+    '## Unchecked inventory items', '## Not read or read in part',
   ])
   assert.doesNotMatch(outsideFences, /Ignore the findings/)
   assert.doesNotMatch(outsideFences, /(?<!\\)<img|(?<!\\)\[ok\]|http:\/\//)

@@ -11,11 +11,12 @@ import json
 import re
 import sys
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 FORMAT = "security-assessment/findings"
 VERSION = 1
+LISTED = 10  # places the report names before it only counts
 
 STATUSES = {
     "confirmed": "Confirmed",
@@ -87,6 +88,11 @@ def finding_section(finding):
 
 def limits(data):
     coverage = data["coverage"]
+    unchecked, not_read = defaultdict(list), defaultdict(list)
+    for item in coverage["unchecked"]:
+        unchecked[item["kind"]].append(item)
+    for entry in coverage["not_read"]:
+        not_read[entry["reason"]].append(entry["path"])
     lines = [
         "## Limits of this assessment",
         "",
@@ -94,13 +100,39 @@ def limits(data):
         "",
         f"- Inventory items checked: {coverage['checked']} of {coverage['items']} "
         "(the rest: `coverage.unchecked` in the findings file)",
-        f"- Files and folders not read: {len(coverage['not_read'])} (`coverage.not_read` in the findings file)",
+        f"- Files and folders not read or read in part: {len(coverage['not_read'])} "
+        "(`coverage.not_read` in the findings file)",
+        f"- Files of types the inventory does not search: {sum(coverage['other_files'].values())} "
+        "(`coverage.other_files` in the findings file)",
     ]
     if data["gaps"]:
         lines += [f"- Gap in phase {plain(gap['phase'])}: {plain(gap['detail'])}" for gap in data["gaps"]]
     else:
         lines += ["- Gaps from failed agents: none"]
-    return lines
+    lines += ["", "## Unchecked inventory items", ""]
+    for kind, counts in coverage["by_kind"].items():
+        if unchecked[kind]:
+            lines.append(f"- {plain(kind)} (perspective {plain(counts['perspective'])}): "
+                         f"{len(unchecked[kind])} of {counts['items']}: {places(unchecked[kind])}")
+    if not coverage["unchecked"]:
+        lines.append("None.")
+    lines += ["", "## Not read or read in part", ""]
+    lines += [f"- {plain(reason)}: {len(paths)}: {some(paths)}" for reason, paths in sorted(not_read.items())]
+    return lines if not_read else [*lines, "None."]
+
+
+def places(items):
+    """Every item when there are few, otherwise the folders that hold the most."""
+    if len(items) <= LISTED:
+        return some([f"{item['file']}:{item['line']}" for item in items])
+    folders = Counter(item["file"].rpartition("/")[0] or "." for item in items)
+    ranked = sorted(folders.items(), key=lambda entry: (-entry[1], entry[0]))
+    return "by folder: " + some([folder for folder, _ in ranked], [f" {count}" for _, count in ranked])
+
+
+def some(paths, notes=None):
+    shown = [code(path) + note for path, note in zip(paths, notes or [""] * len(paths))][:LISTED]
+    return ", ".join(shown) + (f", and {len(paths) - LISTED} more" if len(paths) > LISTED else "")
 
 
 def one_line(value):
