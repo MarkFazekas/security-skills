@@ -1,0 +1,59 @@
+# Security Skills
+
+Organization-independent security skills for Claude Code: finding weaknesses in code, and later relating them to risk and compliance.
+
+## Language
+
+### AI security
+
+**AI application risk**:
+A weakness in software that uses a model at runtime, such as an LLM feature, agent, MCP server or RAG pipeline.
+_Avoid_: AI risk (alone), LLM bug
+
+**AI-generated code risk**:
+A weakness typical of code written by an AI assistant, whether or not the software itself uses AI.
+_Avoid_: Vibe-coding risk
+
+**AI toolchain risk**:
+A weakness in the files that steer a developer's AI assistant, such as skills, hooks, MCP configuration and instruction files.
+_Avoid_: Agent config issue, prompt file risk
+
+### Measurement
+
+**Eval set**:
+The collection of vulnerable samples and safe twins used to compare reviewers.
+_Avoid_: Benchmark, test suite
+
+**Vulnerable sample**:
+A small piece of code with a deliberately planted, documented weakness.
+_Avoid_: Exploit, vulnerable app
+
+**Safe twin**:
+The counterpart of a vulnerable sample in which the weakness is properly prevented; reporting that weakness in it is a false alarm.
+_Avoid_: Negative case, fixed version
+
+### Running an assessment
+
+**Finder**:
+An agent that searches for weaknesses from one perspective, without seeing known findings.
+_Avoid_: Scanner, reviewer
+
+**Refutation**:
+An independent attempt to prove a reported weakness wrong before it reaches the report.
+_Avoid_: Voting, double check
+
+**Known finding**:
+A weakness recorded in an earlier assessment whose current state is rechecked.
+_Avoid_: Old finding, baseline
+
+**Accepted decision**:
+A weakness the project's owner has deliberately accepted and recorded; it stays visible in the report.
+_Avoid_: Ignored finding, suppression
+
+**Probe**:
+A local, opt-in run of code on a disposable copy to prove or disprove a weakness.
+_Avoid_: Exploit, pentest
+
+**Preflight**:
+The check before an assessment of which external scanners are installed and which would help for this project.
+_Avoid_: Setup, tool check
