@@ -17,7 +17,7 @@ from difflib import SequenceMatcher
 import repo_profile
 import report
 
-RUN_FOLDER = re.compile(r"(\d{8}T\d{6}Z)-deep-dive(?:-(\d{1,4}))?")
+RUN_FOLDER = re.compile(r"(\d{8}T\d{6}Z)-(?:deep-dive|asvs)(?:-(\d{1,4}))?")
 MAX_FILE_BYTES = 5_000_000
 MAX_TOTAL_BYTES = 50_000_000
 MAX_FINDINGS = 5_000  # records that are kept in mind
@@ -145,7 +145,7 @@ def _record(given, recorded, today, cleaner):
         "refutation": {"result": one_of(given["refutation"]["result"], ("upheld", "inconclusive", "refuted", "unverified")),
                        "reason": text(given["refutation"]["reason"])},
         "reported_by": texts(given["reported_by"]),
-        "asvs": texts(given["asvs"]),
+        "asvs": [matching(text(value), r"V\d{1,2}(?:\.\d{1,2}){2}") for value in texts(given["asvs"])],
         "accepted_decision": None if decision is None else {
             "file": text(decision["file"]), "line": line(decision["line"]),
             "quote": text(decision["quote"]), "reason": text(decision["reason"])},
@@ -329,6 +329,7 @@ def settle(built, found, known, rechecks):
     for number, earlier in found.items():
         finding = by_id[number]
         finding["known"] = _history(earlier, True, None)
+        finding["asvs"] = finding["asvs"] or earlier["asvs"]  # a deep-dive links no requirements itself
         if earlier["status"] != "refuted":
             finding["first_seen"] = earlier["first_seen"]
         if earlier["status"] in OPEN:

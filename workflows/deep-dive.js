@@ -1,10 +1,12 @@
 export const meta = {
   name: 'deep-dive',
-  description: 'Search a whole application for weaknesses, try to refute each one, rate its severity and group what one change fixes. Started by the security-assessment skill',
+  description: 'Search a whole application for weaknesses, or judge every OWASP ASVS requirement, then try to refute each finding, rate its severity and group what one change fixes. Started by the security-assessment skill',
   phases: [
     { title: 'Map', detail: 'permissions, data flows and trust boundaries' },
+    { title: 'Requirements', detail: 'only in the ASVS mode: verifiers judge every requirement of the level, each with a share of related chapters' },
     { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
+    { title: 'Second check', detail: 'only in the ASVS mode: separate agents try to prove passes wrong, a sample of them, and what is said not to apply' },
     { title: 'Gaps', detail: 'at most two more rounds over what nobody checked, with their own refutation' },
     { title: 'Probes', detail: 'one agent measures findings with local scripts on a disposable copy, only when the user turned that on' },
     { title: 'Known findings', detail: 'separate agents look up every open finding of earlier assessments, if any' },
@@ -82,32 +84,74 @@ const object = properties => ({
   type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
 })
 
+// What a finder and a verifier say about a weakness.
+const CLAIM = {
+  title: text('The weakness in one line'),
+  cwe: text('For example CWE-1333'),
+  file: text('Path from the root of the repo'),
+  line: { type: 'integer' },
+  symbol: text('Function, method, class or variable that holds the line, or empty'),
+  quoted_code: text('The one to ten lines that show the weakness, copied exactly; secret values replaced by [redacted]'),
+  cause: text('Why the code is weak'),
+  exploit_condition: text('What must be true, and what access an attacker needs'),
+  scenario: text('Concrete attack: who sends what, and what happens'),
+  flow: object({
+    source: text('The untrusted input, who controls it and where it enters, or empty'),
+    path: text('The steps from there to the effect, with file and line, or empty'),
+    effect: text('What it causes that its author may not cause, or empty'),
+  }),
+  evidence: text('What in the code supports this, with file and line'),
+  confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+  fix: text('Concrete change that removes the cause'),
+  verification: text('How to verify the fix, such as a regression test'),
+  uncertainty: text('What you could not establish, or empty'),
+}
+
 const FINDER_ANSWER = object({
   checked: { type: 'array', items: { type: 'string' }, description: 'IDs of the inventory items you checked in the code' },
   findings: {
     type: 'array',
     items: object({
-      title: text('The weakness in one line'),
-      cwe: text('For example CWE-1333'),
+      ...CLAIM,
       item: text('ID of the inventory item it concerns, or empty'),
-      file: text('Path from the root of the repo'),
-      line: { type: 'integer' },
-      symbol: text('Function, method, class or variable that holds the line, or empty'),
-      quoted_code: text('The one to ten lines that show the weakness, copied exactly; secret values replaced by [redacted]'),
-      cause: text('Why the code is weak'),
-      exploit_condition: text('What must be true, and what access an attacker needs'),
-      scenario: text('Concrete attack: who sends what, and what happens'),
-      flow: object({
-        source: text('The untrusted input, who controls it and where it enters, or empty'),
-        path: text('The steps from there to the effect, with file and line, or empty'),
-        effect: text('What it causes that its author may not cause, or empty'),
-      }),
-      evidence: text('What in the code supports this, with file and line'),
       evidence_basis: { type: 'string', enum: ['read', 'measured'] },
-      confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
-      fix: text('Concrete change that removes the cause'),
-      verification: text('How to verify the fix, such as a regression test'),
-      uncertainty: text('What you could not establish, or empty'),
+    }),
+  },
+})
+
+const VERIFIER_ANSWER = object({
+  absent: {
+    type: 'array', description: 'Sections whose "condition" is false for this application; empty when there are none',
+    items: object({
+      section: text('ID of the section, such as V4.3'),
+      reason: text('The fact that makes the condition false, and what you searched for to know it'),
+    }),
+  },
+  rows: {
+    type: 'array', description: 'One for each requirement that is not in such a section',
+    items: object({
+      id: text('ID of the requirement, such as V1.2.4'),
+      verdict: { type: 'string', enum: ['pass', 'fail', 'partial', 'manual', 'not-applicable'] },
+      reason: text('What decides it in this application. For manual: what somebody has to look up, and where'),
+      evidence: {
+        type: 'array', description: 'For pass at least one place; empty when there is none',
+        items: object({ file: text('Path from the root of the repo'), line: { type: 'integer' }, quote: text('The code there, one to three lines copied exactly') }),
+      },
+    }),
+  },
+  findings: {
+    type: 'array', description: 'What makes a requirement fail or partial',
+    items: object({ ...CLAIM, requirements: { type: 'array', items: { type: 'string' }, description: 'IDs of all requirements that it breaks' } }),
+  },
+})
+
+const SECOND_CHECK_ANSWER = object({
+  checks: {
+    type: 'array',
+    items: object({
+      ref: text('ID of the requirement or section, as given'),
+      result: { type: 'string', enum: ['holds', 'does-not-hold', 'unclear'] },
+      reason: text('The deciding fact in the code, with file and line'),
     }),
   },
 })
@@ -197,7 +241,7 @@ const MATCHER_ANSWER = object({
 })
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (input?.version !== 7 || !input.repo || !input.finders?.length || !input.refutation || !input.gaps || !input.known || !input.profile) {
+if (input?.version !== 7 || !input.repo || !(input.finders?.length || input.asvs?.verifiers?.length) || !input.refutation || !input.gaps || !input.known || !input.profile) {
   throw new Error('deep-dive needs the arguments that "assessment.py prepare" prints. Start it with /security-assessment.')
 }
 
@@ -340,12 +384,66 @@ const search = (finders, phase) => parallel(finders.map(finder => async () => {
   return { ...finder, completed: answer !== null, checked, claims }
 }))
 
-phase('Find')
+const asvs = input.asvs ?? null
+if (!asvs) phase('Find')
 for (const finder of input.finders) {
   if (!PERSPECTIVES[finder.perspective]) gaps.push({ phase: 'Find', detail: `${finder.id} has an unknown perspective, ${finder.items} items unchecked` })
 }
 const searches = await search(input.finders.filter(finder => PERSPECTIVES[finder.perspective])
   .map(finder => ({ ...finder, round: 0, shares: [finder.id] })), 'Find')
+
+// ---------------------------------------------------------------- Requirements
+
+// Only in the ASVS mode, in place of the search. A verdict counts only for a requirement in the share
+// of its verifier. "finish" compares the rows with the standard, so nothing can be dropped here.
+const answered = { rows: [], absent: [], checks: [] }
+const sectionOf = id => id.split('.').slice(0, 2).join('.')
+const unanswered = ids => ids.filter(id => !answered.rows.some(row => row.id === id) && !answered.absent.some(entry => entry.section === sectionOf(id)))
+
+const verify = verifiers => parallel(verifiers.map(({ id, chapters, shares, requirements }) => async () => {
+  const answer = await ask('asvs-verifier', id, 'Requirements', `Judge ${requirements.length} requirements of the OWASP ASVS ${asvs.version}, level ${asvs.level}, for the application in the repo at ${input.repo}. They are about: ${chapters.join(', ')}.
+
+${shares.map(share => `${input.run_dir}/requirements/${share}.json`).join(' and ')} hold${shares.length > 1 ? '' : 's'} them, by section. Read all of it. Give a verdict on exactly these: ${requirements.join(' ')}
+
+${input.run_dir}/inventory.json lists the security-relevant code, one item per line, and shows you where to look.${input.guidance?.length ? ` Guidance for the languages and frameworks of the repo, for what fits: ${input.guidance.map(file => `${input.references_dir}/${file}`).join(' ')}` : ''}
+
+Your work is independent of earlier assessments. Apart from the files named here: ${EARLIER}${map ? `
+
+Another agent made this map of the application. It is a claim: check in the code whatever a verdict depends on.
+
+${asData(map)}` : ''}${excludedNote()}${dataTypesNote()}`, VERIFIER_ANSWER)
+  const { rows = [], absent = [], findings: claims = [] } = answer ?? {}
+  answered.rows.push(...rows.filter(row => requirements.includes(row.id)))
+  answered.absent.push(...absent.filter(({ section }) => requirements.some(own => sectionOf(own) === section)))
+  return { id, claims: claims.map(claim => ({ ...claim, item: '', evidence_basis: 'read' })) }
+}))
+
+// What the first verifiers left without a verdict gets one more try, whole shares of failed ones included.
+function planRetries() {
+  const planned = []
+  for (const { id, chapters, requirements } of asvs.verifiers) {
+    const left = unanswered(requirements)
+    if (!left.length) continue
+    const room = planned.find(entry => entry.requirements.length + left.length <= asvs.share)
+    if (room) {
+      room.shares.push(id)
+      room.chapters.push(...chapters)
+      room.requirements.push(...left)
+    } else if (planned.length < asvs.retries) {
+      planned.push({ id: `verifier-again-${planned.length + 1}`, chapters: [...chapters], shares: [id], requirements: left })
+    }
+  }
+  return planned
+}
+
+const verifiers = []
+if (asvs) {
+  phase('Requirements')
+  verifiers.push(...await verify(asvs.verifiers.map(verifier => ({ ...verifier, shares: [verifier.id] }))))
+  const again = planRetries()
+  if (again.length) log(`${again.map(({ requirements }) => requirements.length).reduce((a, b) => a + b)} requirements get a second try`)
+  verifiers.push(...await verify(again))
+}
 
 // ---------------------------------------------------------------- Merge
 
@@ -422,7 +520,41 @@ ${asData(members.map(({ ref, claim: { kind, item_is_the_place, ...claim } }) => 
 }
 
 phase('Refute')
-await refute(collect(searches), 'Refute', input.refutation.max_refuters, 'refuter')
+await refute(collect([...searches, ...verifiers]), 'Refute', input.refutation.max_refuters, 'refuter')
+
+// ---------------------------------------------------------------- Second check
+
+// A pass that is wrong hides a weakness, and nobody would look at it again. So other agents try to
+// defeat what rules a section out, a sample of the passes, and as many single "not applicable" as fit.
+if (asvs) {
+  const { one_in, least, most, batch, checkers } = asvs.sample
+  const share = ref => asvs.verifiers.findIndex(({ requirements }) => requirements.some(id => id === ref || sectionOf(id) === ref))
+  const rows = verdict => asvs.verifiers.map(({ requirements }) => answered.rows.filter(row => row.verdict === verdict && requirements.includes(row.id)))
+  // One after another from every share, so that no verifier goes unchecked.
+  const inTurn = lists => Array.from({ length: Math.max(0, ...lists.map(list => list.length)) }, (_, i) => lists.map(list => list[i]).filter(Boolean)).flat()
+  const passes = inTurn(rows('pass'))
+  const wanted = Math.min(most, Math.max(least, Math.ceil(passes.length / one_in)))
+  const claims = [
+    ...answered.absent.map(({ section, reason }) => ({ ref: section, claim: 'its condition is false', reason })),
+    ...passes.slice(0, wanted).map(({ id, reason, evidence }) => ({ ref: id, claim: 'pass', reason, evidence })),
+    ...inTurn(rows('not-applicable')).map(({ id, reason }) => ({ ref: id, claim: 'not applicable', reason })),
+  ].slice(0, batch * checkers).sort((a, b) => share(a.ref) - share(b.ref)) // so that a checker needs few files
+  if (claims.length) phase('Second check')
+  const count = Math.ceil(claims.length / batch)
+  answered.checks = (await parallel(Array.from({ length: count }, (_, i) => async () => {
+    const own = claims.slice(Math.floor(i * claims.length / count), Math.floor((i + 1) * claims.length / count))
+    const files = [...new Set(own.map(({ ref }) => `${input.run_dir}/requirements/${asvs.verifiers[share(ref)].id}.json`))]
+    const answer = await ask('asvs-checker', `second-check-${i + 1}`, 'Second check', `Try to prove each of these ${own.length} verdicts on OWASP ASVS requirements wrong, for the application in the repo at ${input.repo}. Give one result per "ref".
+
+The texts of the requirements and the conditions of the sections are in ${files.join(' and ')}. Search there for the IDs. Apart from these files: ${EARLIER}
+
+${asData(own)}`, SECOND_CHECK_ANSWER)
+    const results = (answer?.checks ?? []).filter(({ ref }) => own.some(entry => entry.ref === ref))
+    const missing = own.filter(({ ref }) => !results.some(result => result.ref === ref)).length
+    if (answer && missing) gaps.push({ phase: 'Second check', detail: `second-check-${i + 1} gave no result on ${missing} of ${own.length} verdicts` })
+    return results
+  }))).flat()
+}
 
 // ---------------------------------------------------------------- Gaps
 
@@ -543,6 +675,7 @@ const findings = merge(reports).flatMap(group => {
       refutation,
       severity: null,
       hardening: false,
+      ...(asvs && { requirements: [...new Set(members.flatMap(({ claim }) => claim.requirements))].sort() }),
     }
   })
 })
@@ -679,6 +812,7 @@ ${asData({
 // Whether the application uses a model at all: known from the inventory, or from the finder that looked for one.
 function aiComponent() {
   const own = searches.filter(({ perspective }) => perspective === 'ai')
+  if (!own.length) return null
   if (own.some(({ items }) => items)) return 'listed'
   if (own.some(({ checked, claims }) => checked.length || claims.some(aboutAi))) return 'missed-by-inventory'
   return own.some(({ completed }) => completed) ? 'none-found' : 'unknown'
@@ -686,7 +820,8 @@ function aiComponent() {
 
 return {
   version: 5,
-  mode: 'deep-dive',
+  mode: asvs ? 'asvs' : 'deep-dive',
+  asvs: asvs && answered,
   ai_component: aiComponent(),
   repo: input.repo,
   map,

@@ -100,12 +100,15 @@ export function makeRepo(t, { sample, files = {} }) {
  * prompt names, and `call` counts that agent's calls from 0. null
  * stands for an agent that died; a thrown Error for a failed call, while a failed assertion fails the test. The mapper and the rater
  * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
+ * `mode: 'asvs'` judges the requirements of the ASVS instead; a verifier's answer gets the sections of its
+ * share as `sections`, and `ids`, the requirements that its prompt asks for.
  * `separate` starts Python for each script, like a user does.
  * `env` adds environment variables, such as a PATH with fake scanners (tests/programs.mjs).
  */
-export async function assess(t, { repo = null, sample, files, agents, options = [], env, separate = false }) {
+export async function assess(t, { repo = null, sample, files, agents, options = [], env, separate = false, mode = 'deep-dive' }) {
   const run = separate ? script : quickScript
   repo ??= makeRepo(t, { sample, files })
+  if (mode === 'asvs' && !options.includes('--asvs')) options = ['--asvs', ...options]
   const args = JSON.parse(await run('assessment.py', ['prepare', repo, '--approved-agents', '99', ...options], { cwd: repo, env }))
   const inventory = readJson(join(args.run_dir, 'inventory.json'))
   const calls = []
@@ -169,7 +172,7 @@ function fakeAgent(answers, inventory, calls, mistakes) {
     calls.push({ agent: name, label: opts.label, prompt })
     let answer = answers[name]
     try {
-      if (typeof answer === 'function') answer = await answer({ prompt, label: opts.label, inventory, share: shareIn(prompt), known: knownIn(prompt), seen: seenIn(prompt), call })
+      if (typeof answer === 'function') answer = await answer({ prompt, label: opts.label, inventory, share: shareIn(prompt), known: knownIn(prompt), seen: seenIn(prompt), ...requirementsIn(prompt), call })
     } catch (error) {
       // The workflow carries on after a failed agent, so a failed check in an answer would go unnoticed.
       if (error instanceof AssertionError || error instanceof TypeError) mistakes.push(error)
@@ -185,6 +188,11 @@ function fakeAgent(answers, inventory, calls, mistakes) {
 function shareIn(prompt) {
   const files = prompt.match(/\/\S*\/shares\/[\w-]+\.json/g) ?? []
   return { items: files.flatMap(path => readJson(path).items) }
+}
+
+function requirementsIn(prompt) {
+  const files = prompt.match(/\/\S*\/requirements\/[\w-]+\.json/g) ?? []
+  return { sections: files.flatMap(path => readJson(path).sections), ids: prompt.match(/on exactly these: ([V\d. ]+)$/m)?.[1].split(' ') ?? [] }
 }
 
 function knownIn(prompt) {

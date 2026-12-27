@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill has three modes. A `review`, the default, looks at one pull request, branch, change, file, endpoint or feature and [answers in the conversation](#review-a-change). `toolchain` tells whether a repo, skill, plugin, hook or MCP configuration can be trusted [before you use it](#before-you-trust-something). A `deep-dive` looks at a whole application: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. Reviews and finders get guidance for Python, FastAPI, Django, Flask, TypeScript, Node.js, Next.js, React, GitHub Actions, dependencies, Docker, operations and privacy, and only what fits the code. What a repo cannot show, such as the rules of a branch, is marked for a manual check, with the command or place to look it up. Privacy findings are no legal advice. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill has four modes. A `review`, the default, looks at one pull request, branch, change, file, endpoint or feature and [answers in the conversation](#review-a-change). `toolchain` tells whether a repo, skill, plugin, hook or MCP configuration can be trusted [before you use it](#before-you-trust-something). A `deep-dive` looks at a whole application: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. `asvs` gives [a verdict on every requirement](#check-against-the-owasp-asvs) of the OWASP ASVS 5.0 at a level. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. Reviews and finders get guidance for Python, FastAPI, Django, Flask, TypeScript, Node.js, Next.js, React, GitHub Actions, dependencies, Docker, operations and privacy, and only what fits the code. What a repo cannot show, such as the rules of a branch, is marked for a manual check, with the command or place to look it up. Privacy findings are no legal advice. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -60,6 +60,22 @@ A repo can change the neutral defaults in `.security/profile.json`: fix deadline
 ```
 
 The report lists everything the profile caused. Findings covered by a decision keep their severity and move to their own section, with the decision quoted. See [the format](docs/formats.md#organization-profile-version-1).
+
+### Check against the OWASP ASVS
+
+```
+/security-assessment asvs level 2
+```
+
+Every requirement of the [OWASP Application Security Verification Standard](https://github.com/OWASP/ASVS) 5.0.0 up to the level gets a verdict: pass, fail, partial, manual or not applicable. The level comes from your request, else from the profile, else it is 2. A pass needs code that shows it, a failure has a finding, and what nobody could settle stays open as manual. A second agent tries to defeat a sample of the passes. It writes the same files as a deep-dive, and the matrix also as `asvs-matrix.csv`.
+
+| Level | Requirements | Agents, at most |
+|---|---|---|
+| 1 | 70 | 15 |
+| 2 | 253 | 28 |
+| 3 | 345 | 32 |
+
+Open findings of earlier assessments are rechecked, by up to 4 more agents. It looks for what the standard asks, so it does not replace a deep-dive, and it is evidence for a compliance check, not a certificate. See [the rules](docs/formats.md#asvs-matrix-version-1).
 
 ### Before you trust something
 
@@ -135,6 +151,10 @@ const run = await assess(t, {
 `tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `tests/review.test.mjs` runs the script of a review on small Git repos; the review itself is the work of a model, so no test covers it. `trustCheck()` in the harness does the same for the toolchain mode; its hostile samples stand in strings, name only `example.com` or `.invalid`, and are written to temporary folders, so that opening this repo activates nothing. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
 Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run it, on a copy with limits.
+
+## Licenses
+
+This repo has no license file yet. One file in it has its own: the [ASVS data](skills/security-assessment/data/asvs/NOTICE.md) is © The OWASP Foundation and licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). A requirement matrix quotes it, so whoever shares one keeps the attribution that stands in it.
 
 ## Add a finder
 

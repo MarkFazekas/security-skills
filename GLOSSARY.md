@@ -66,6 +66,18 @@ _Avoid_: Chunk, batch
 A further round of finders over inventory items that nobody checked.
 _Avoid_: Retry, second pass
 
+**Requirement matrix**:
+One row with a verdict and its evidence for every ASVS requirement at the chosen level.
+_Avoid_: Checklist, compliance report
+
+**Verifier**:
+An agent that judges a share of the ASVS requirements in the code.
+_Avoid_: Auditor, finder
+
+**Second check**:
+An independent attempt to prove passes and exclusions in the requirement matrix wrong, on a sample.
+_Avoid_: Refutation (of a finding), audit
+
 **Refutation**:
 An independent attempt to prove a reported weakness wrong before it reaches the report.
 _Avoid_: Voting, double check

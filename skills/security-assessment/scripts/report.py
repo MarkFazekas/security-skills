@@ -100,11 +100,12 @@ def render(data):
             for count in [sum(level(finding) == key for finding in accepted)] if count) + ")" if accepted else ""),
         *known_summary(ordered),
         "",
+        *([*asvs_section(data["asvs"], {finding["id"] for finding in accepted}), ""] if data.get("asvs") else []),
         *profile_section(data.get("profile"), accepted),
         "",
-        *scanner_section(data.get("scanners")),
-        "",
-        *probe_section(data.get("probes"), ordered),
+        *(["## External scanners and probes", "", "This mode uses none. A deep-dive uses scanners, which know published vulnerabilities of "
+           "dependencies, and can measure. Every finding rests on reading the code, and every number in it is an estimate."] if data.get("asvs")
+          else [*scanner_section(data.get("scanners")), "", *probe_section(data.get("probes"), ordered)]),
         "",
         "## Findings",
         "",
@@ -267,6 +268,63 @@ def known_lines(finding):
     return lines
 
 
+ASVS_VERDICTS = {"pass": "Pass", "fail": "Fail", "partial": "Partial", "manual": "Manual", "not-applicable": "Not applicable"}
+OUTSTANDING = ("fail", "partial", "manual")
+
+
+def asvs_section(asvs, accepted):
+    """What the matrix says. Every number is counted here from its rows."""
+    rows, absent = asvs["requirements"], {entry["section"]: entry for entry in asvs["absent"]}
+    counts = Counter(row["verdict"] for row in rows)
+    if set(counts) - set(ASVS_VERDICTS):
+        raise ValueError("the ASVS matrix holds an unknown verdict")
+    outstanding = sum(counts[verdict] for verdict in OUTSTANDING)
+    origin = {"request": "asked for", "profile": "from the profile of the repo", "default": "the default"}[asvs["level_from"]]
+    said = {verdict: [row for row in rows if row["verdict"] == verdict] for verdict in ASVS_VERDICTS}
+    lines = [
+        f"## ASVS {plain(asvs['standard_version'])}, level {asvs['level']}", "",
+        (f"**Compliance with level {asvs['level']} is not shown: {outstanding} of {len(rows)} requirements are outstanding** "
+         f"({', '.join(f'{counts[verdict]} {ASVS_VERDICTS[verdict].lower()}' for verdict in OUTSTANDING)})." if outstanding or not rows else
+         f"**No requirement of level {asvs['level']} is outstanding in this assessment.** Agents read the code; nobody tested the running "
+         "application, and this is no certification."), "",
+        f"The level is {origin}, and includes the levels below it. Every requirement is a row in `asvs.requirements` of the findings file "
+        "and in `asvs-matrix.csv`.", "",
+        "| Chapter | Requirements | " + " | ".join(ASVS_VERDICTS.values()) + " |", "|---|---|" + "---|" * len(ASVS_VERDICTS),
+    ]
+    for name, own in [*((f"{chapter} {title}", [row for row in rows if row["chapter"] == chapter]) for chapter, title in asvs["chapters"].items()),
+                      *((f"Level {number}", [row for row in rows if row["level"] == number]) for number in range(1, asvs["level"] + 1)), ("All", rows)]:
+        verdicts = Counter(row["verdict"] for row in own)
+        lines.append(f"| {plain(name)} | {len(own)} | " + " | ".join(str(verdicts[verdict]) for verdict in ASVS_VERDICTS) + " |")
+    lines += ["", f"### Failed and partly met requirements: {counts['fail'] + counts['partial']}", ""]
+    for row in said["fail"] + said["partial"]:
+        links = ", ".join(code(finding) + " (accepted)" * (finding in accepted) for finding in row["findings"])
+        lines.append(f"- {plain(row['id'])} (level {row['level']}) {ASVS_VERDICTS[row['verdict']]}, {links}: \"{shortened(row['text'], TITLE)}\" {shortened(row['reason'], TITLE)}")
+    lines += [*(["None."] if not said["fail"] + said["partial"] else []), "", f"### Requirements that somebody has to look at: {counts['manual']}", ""]
+    unassessed = [row for row in said["manual"] if row["reason"].startswith("Not assessed")]
+    lines += [f"- {plain(row['id'])} (level {row['level']}): {shortened(row['reason'], SHOWN_QUESTION)}"
+              + (f" See {', '.join(map(code, row['findings']))}." if row["findings"] else "") for row in said["manual"] if row not in unassessed]
+    if unassessed:
+        lines.append(f"- NOT ASSESSED, no agent gave a verdict: {', '.join(row['id'] for row in unassessed)}")
+    lines += [*(["None."] if not said["manual"] else []), "", f"### Requirements that do not apply: {counts['not-applicable']}", ""]
+    by_section = Counter(row["section"] for row in said["not-applicable"] if row["reason"].startswith("See section"))
+    lines += [f"- Section {plain(section)} {plain(absent[section]['name'])}, {number(count, 'requirement')}: {shortened(absent[section]['reason'], SHOWN_QUESTION)}"
+              for section, count in by_section.items()]
+    lines += [f"- {plain(row['id'])}: {shortened(row['reason'], TITLE)}" for row in said["not-applicable"] if not row["reason"].startswith("See section")]
+    looked = [row for row in rows if row["check"] and "pass" in (row["verdict"], row["proposed"])]
+    failed = sum(row["check"]["result"] != "holds" for row in looked)
+    lines += [
+        *(["None."] if not said["not-applicable"] else []), "", "### How far the passes were checked", "",
+        f"A second agent tried to prove {number(len(looked), 'pass verdict')} wrong; {failed} did not hold and became manual. "
+        f"{sum(not row['check'] for row in said['pass'])} of the {counts['pass']} passes rest on one agent, and code has checked only that their evidence stands where they say.", "",
+        plain(asvs["attribution"]) + " This report shortens long ones; the matrix holds them in full.",
+    ]
+    return lines
+
+
+def shortened(text, length):
+    return plain(text[:length] + "..." * (len(text) > length))
+
+
 def profile_section(profile, accepted):
     """Everything that the assessed repo itself changed about its assessment."""
     lines = ["## Profile of the assessed repo", ""]
@@ -403,6 +461,7 @@ def finding_section(finding, notes, others):
         ("Fix", plain(finding["fix"])),
         ("Verify the fix", plain(finding["verification"])),
         ("Not certain", plain(finding["uncertainty"]) or "Nothing stated"),
+        *([("ASVS requirements", ", ".join(map(plain, finding["asvs"])))] if finding.get("asvs") else []),
         ("Related findings", ", ".join(
             code(other) + notes.get(other, "")
             for other in finding["related"] if other not in others) or "None"),
@@ -415,6 +474,16 @@ def limits(data):
     not_read = defaultdict(list)
     for entry in coverage["not_read"]:
         not_read[entry["reason"]].append(entry["path"])
+    if data.get("asvs"):
+        return [
+            "## Limits of this assessment", "",
+            "Results vary between assessments. The verdicts rest on what the repo shows; the running application, its settings and its surroundings were not tested.", "",
+            "- The search follows the requirements. A weakness that none of them names can be missed; a deep-dive looks for those.",
+            f"- Files of types the inventory does not search: {sum(coverage['other_files'].values())} (`coverage.other_files` in the findings file)",
+            "- Map of the application: " + ("`map` in the findings file" if data["map"] else "missing"),
+            *(f"- Gap in phase {plain(gap['phase'])}: {plain(gap['detail'])}" for gap in data["gaps"]),
+            "", "## Not read or read in part", "",
+            *([f"- {plain(reason)}: {len(paths)}: {some(paths)}" for reason, paths in sorted(not_read.items())] or ["None."])]
     left_out = [item for item in coverage["unchecked"] if not item["assigned"]]
     lines = [
         "## Limits of this assessment",

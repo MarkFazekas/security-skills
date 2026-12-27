@@ -1,7 +1,7 @@
 ---
 name: security-assessment
-description: Security review of a pull request, branch, uncommitted changes, file, endpoint or feature, answered in the conversation (the default); a deep-dive into a whole application; or a trust check of a repo, skill, plugin, hook or MCP configuration before it is used. Use when the user asks whether code or a change is secure, for a security review, assessment, audit or deep-dive, or whether something for an AI assistant is safe to install, open or trust.
-argument-hint: "[what to review, such as a PR number, a branch, a file or an endpoint | deep-dive <path> | is <path> safe to trust?]"
+description: Security review of a pull request, branch, uncommitted changes, file, endpoint or feature, answered in the conversation (the default); a deep-dive into a whole application; a verdict on every OWASP ASVS requirement; or a trust check of a repo, skill, plugin, hook or MCP configuration before it is used. Use when the user asks whether code or a change is secure, for a security review, assessment, audit, deep-dive or ASVS check, or whether something for an AI assistant is safe to install, open or trust.
+argument-hint: "[what to review, such as a PR number, a branch, a file or an endpoint | deep-dive <path> | asvs <level> <path> | is <path> safe to trust?]"
 allowed-tools: Bash(python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/review.py" *) Bash(python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/assessment.py" *) Bash(python3 -E "${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts/toolchain.py" *)
 ---
 
@@ -15,9 +15,10 @@ Choose one mode, read its file, and follow that file:
 |---|---|---|
 | **review** | A pull request, branch, change, file, endpoint or feature. Also every request that is empty or fits no other mode | [references/review-mode.md](references/review-mode.md) |
 | **deep-dive** | A whole application or repo, in words such as "deep-dive", "the whole app", "full audit" | [references/deep-dive-mode.md](references/deep-dive-mode.md) |
+| **asvs** | Verdicts on the requirements of the OWASP ASVS, a level of it, a requirement matrix, or evidence for a compliance check | [references/asvs-mode.md](references/asvs-mode.md) |
 | **toolchain** | Whether a repo, skill, plugin, hook, MCP configuration or instruction file can be trusted before it is used | [references/toolchain-mode.md](references/toolchain-mode.md). Open nothing in the target before, not even to look what it is: reading a file can load the instructions next to it |
 
-A deep-dive takes many agents and needs an approval, a review takes none. So in doubt between the two, review, and say that a deep-dive would cover the rest.
+A deep-dive and an ASVS check take many agents and need an approval, a review takes none. So in doubt, review, and say what the others would add. One or a few named requirements for a change are a review.
 
 `<scripts>` in those files is `${CLAUDE_PLUGIN_ROOT}/skills/security-assessment/scripts`.
 

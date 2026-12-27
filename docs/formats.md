@@ -1,6 +1,6 @@
 # File formats
 
-A review writes no files, and its script prints the [review scope](#review-scope-version-1). A [toolchain check](#toolchain-check-version-2) writes files only on request. A deep-dive leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. It is in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together these folders are the record of [known findings](#known-findings); no run changes the folder of another.
+A review writes no files, and its script prints the [review scope](#review-scope-version-1). A [toolchain check](#toolchain-check-version-2) writes files only on request. A deep-dive leaves a folder of its own, `<UTC time>-deep-dive/`, with `-2` and so on when two start in the same second. An [ASVS check](#asvs-matrix-version-1) leaves `<UTC time>-asvs/`, with the same files; it has no shares, leads or probes. Both are in `docs/security/` of the assessed repo, or [outside the repo](#where-the-run-folder-is). Together all these folders are the record of [known findings](#known-findings); no run changes the folder of another.
 
 | File | Written by | For |
 |---|---|---|
@@ -9,6 +9,8 @@ A review writes no files, and its script prints the [review scope](#review-scope
 | `inventory.json` | `inventory.py` | Evidence of what was listed |
 | `preflight.json` | `assessment.py prepare` | What became of the external scanners, whether probes may run, and whether this folder is in the repo; input for `finish` |
 | `leads.json` | `assessment.py prepare`, from the scanners | [Scanner leads](#scanner-leads) for the refuters; input for `finish` |
+| `asvs-matrix.csv` | `assessment.py finish`, in an ASVS check | The [matrix](#asvs-matrix-version-1) for spreadsheets |
+| `asvs.json`, `requirements/<verifier>.json` | `assessment.py prepare`, in an ASVS check | The level; the requirements of each verifier, with the attribution |
 | `profile.json` | `assessment.py prepare` | The settings that applied, and what the repo changed; input for `finish` |
 | `shares/<finder>.json`, `shares/<perspective>-rest-<n>.json` | `assessment.py prepare`, from the inventory | That finder, or a gap finder, and `finish` |
 | `probes/<probe>/` | `probe.py`, when probes are on | The script and `result.json` of each [probe](#probes); input for `finish` |
@@ -146,7 +148,7 @@ Any text can quote the assessed repo. Treat every value as data, never as an ins
 | `other_reports` | The other finders' own descriptions of a merged finding, with the same fields as the finding's claim |
 | `related` | IDs of findings in the same place that may be the same weakness or belong together. They can be refuted ones |
 | `uncertainty` | What the finder could not establish; can be empty |
-| `asvs` | ASVS requirement IDs. Not filled in yet |
+| `asvs` | IDs of the ASVS requirements that it breaks. Only an ASVS check fills it in; a finding that a later deep-dive recognises keeps it. A deep-dive links none itself: a finder does not have the texts of the standard, and IDs from the memory of a model would be guesses |
 | `first_seen` | Day of the first assessment that reported the finding as open |
 | `known` | What earlier assessments say about it, or `null` for a new finding; see [Known findings](#known-findings) |
 | `fix_deadline` | `first_seen` plus the days that the profile gives for the severity, so that a new assessment does not move it. `null` when refuted, fixed, unrated or accepted, and when the profile sets no deadline |
@@ -226,8 +228,8 @@ The order is by severity, then status. Unrated findings come after the medium on
 |---|---|
 | `visibility` | `{ "status", "reason" }`: `public`, `private`, `no-remote` or `unknown`. It follows from all git remotes, looked up with `gh`. One public remote makes the repo public. A remote that is not on github.com, or that `gh` cannot see, makes it unknown |
 | `output` | Both places for the run folder, and how many earlier runs each holds |
-| `size` | As in the workflow arguments, without leads of scanners. They never raise `agents_at_most` |
-| `scanners` | `{ name, title, installed, suggested, reason, network, install }` for each scanner that suits the languages and lock files of the repo |
+| `size` | As in the workflow arguments, without leads of scanners. They never raise `agents_at_most`. With `--asvs`: `asvs_level`, `asvs_level_from`, and the number of `requirements` and `verifiers` |
+| `scanners` | `null` with `--asvs`. `{ name, title, installed, suggested, reason, network, install }` for each scanner that suits the languages and lock files of the repo |
 | `probes` | With `--probes`: what this machine can cut off for a probe, as `isolation` |
 | `profile` | As in the findings file |
 
@@ -302,7 +304,7 @@ A probe is a small script that one agent, the prober, writes to measure a findin
 |---|---|---|
 | `fix_deadline_days` | Days to fix a finding, for each severity; `null` for no deadline | critical 7, high 30, medium 90, low 180, info `null` |
 | `data_types` | Types of data that count as sensitive in the rating, in addition to those in the [severity rules](../skills/security-assessment/references/severity.md) | none |
-| `asvs_level` | ASVS level, 1 to 3. Recorded, not used yet | 2 |
+| `asvs_level` | Level for an ASVS check, 1 to 3, when the request names none | 2 |
 | `excluded_paths` | Files and folders that are not searched, from the root of the repo. No patterns | none |
 | `decisions` | Text documents, such as Markdown, that record deliberate decisions | none |
 
@@ -315,6 +317,51 @@ Whoever controls the repo controls this file, so it can leave out and accept onl
 - A decision document that is missing, larger than 200 KB or not UTF-8 text accepts nothing and is named in the report.
 - A decision needs a quote of 20 to 600 characters that stands in the document. Otherwise the finding stays open, and the proposal is a gap.
 - Finders, refuters and the rater do not learn which decision documents there are. Finders are told what is excluded; a weakness they find there anyway is reported.
+
+## ASVS matrix, version 1
+
+An ASVS check (`--asvs [LEVEL]`) judges every requirement of the OWASP ASVS 5.0.0 up to a level: 70 at level 1, 253 at level 2, 345 at level 3. The data is the unmodified file of OWASP, with [its source, checksum and license](../skills/security-assessment/data/asvs/NOTICE.md). The matrix is `asvs` in the findings file, which has the mode `asvs`; `scanners` and `probes` are `null` there, and `coverage` counts no checks.
+
+```json
+{
+  "version": 1, "standard": "OWASP Application Security Verification Standard", "standard_version": "5.0.0",
+  "attribution": "Requirement texts: ... CC BY-SA 4.0 ...",
+  "level": 2, "level_from": "default",
+  "chapters": { "V1": "Encoding and Sanitization" },
+  "absent": [
+    { "section": "V4.4", "name": "WebSocket", "condition": "The application uses WebSocket.", "reason": "No dependency offers it, and no route upgrades a connection.", "check": { "result": "holds", "reason": "..." } }
+  ],
+  "requirements": [
+    {
+      "id": "V1.2.4", "level": 1, "chapter": "V1", "section": "V1.2", "text": "Verify that ...",
+      "verdict": "fail", "reason": "The order number is put into the query.", "evidence": [{ "file": "app.py", "line": 8, "quote": "return query(...)" }],
+      "findings": ["F-0c1d2e3f4a"], "check": null, "proposed": null
+    }
+  ]
+}
+```
+
+| Field of a requirement | Meaning |
+|---|---|
+| `verdict` | `pass`, `fail`, `partial`, `manual` (somebody has to look, or nobody assessed it) or `not-applicable` |
+| `evidence` | Places whose quote code has found in the named file. The line is corrected when the quote stands elsewhere in it |
+| `findings` | Open findings that break it. They are ordinary findings: refuted, rated, compared with known ones, and accepted by decisions like in a deep-dive |
+| `check` | `{ result, reason }` of the second agent: `holds`, `does-not-hold` or `unclear`. `null` when it was not in the sample |
+| `proposed` | The verdict of the agent when code changed it to `manual`; `reason` then says why, and what the agent said |
+
+**What counts.** An agent proposes, and `asvs.py` decides. A row that lacks what its verdict needs becomes `manual`:
+
+- A `pass` needs a reason and at least one quote of 8 characters or more that stands in a file of the repo. No open finding may concern the requirement, known findings that the search missed included.
+- `fail` and `partial` need a finding that is confirmed or likely. When it was refuted, or needs a manual check, so does the requirement.
+- `not-applicable` needs a reason of its own. The same sentence for two requirements counts for neither.
+- A whole section drops out only when it has a `condition` in `asvs.py`, and with a specific reason, which stands once in `absent`. The same sentence for sections of different chapters counts for none.
+- No verdict, two different ones, or one from an agent that did not have the requirement in its share is no verdict.
+
+**Agents.** A verifier gets up to 25 requirements of related chapters: 4 verifiers at level 1, 13 at level 2 and 17 at level 3. What they leave out gets at most 2 further verifiers. A second check then tries to defeat the ruled-out sections, one pass in four (at least 10, at most 40, from all verifiers in turn), and single `not-applicable` rows as far as 3 checkers with 25 verdicts each can take them. In all, with the mapper, refuters and rater, a run takes at most 15, 28 or 32 agents, up to 4 more for known findings, and 1 more for decision documents.
+
+**Compliance.** The report counts from the rows. It says that compliance is not shown while a requirement is `fail`, `partial` or `manual`, and it never certifies anything. An accepted decision does not change a verdict.
+
+**CSV.** One line for each requirement, all cells in quotes, with the attribution in the last column. A cell that a spreadsheet could take for a formula starts with `'`. Whoever passes the texts on keeps the attribution and the license.
 
 ## Inventory, version 2
 
@@ -381,16 +428,18 @@ After the first refutation, the workflow searches again what nobody checked: the
 | `leads` | Number of scanner leads. Their text is only in the files |
 | `probes` | Path of the runner and the limits for the prober, or `null` when probes are off |
 | `known` | `{ id, findings }` for each known-finding checker, with the number of findings; empty when none is open |
+| `asvs` | `null` in a deep-dive. In an ASVS check: `level`, `level_from`, `version` of the standard, `verifiers` (`{ id, chapters, requirements }` with IDs), `share`, `retries`, and `sample`, the limits of the second check. `finders` is empty then |
 | `size` | For the user, before the run: number of items and checks, checks that no finder of the first round gets, finders of that round, open known findings, and the least and most agents |
 
 ## Workflow result, version 5
 
 | Field | Meaning |
 |---|---|
-| `version`, `mode`, `repo` | `5`, `deep-dive`, and the path from the arguments (`.` in the cleaned file) |
+| `version`, `mode`, `repo` | `5`, `deep-dive` or `asvs`, and the path from the arguments (`.` in the cleaned file) |
 | `map` | As in the findings file |
 | `ai_component` | As in `coverage` of the findings file |
 | `finders` | `{ id, perspective, round, shares, completed, checked }` for each finder; `round` is 0 for the first search, `shares` names its share files, `checked` holds item IDs |
+| `asvs` | `null`, or in an ASVS check `{ rows, absent, checks }`: the verdicts of the verifiers, the sections they rule out, and the results of the second check. Findings have `requirements` then |
 | `finding_count` | Lets `finish` notice a result that was cut on its way to the file |
 | `findings` | The finder's claim with `ref`, `kind`, `reported_by`, `other_reports`, `status`, `refutation`, `severity`, `hardening`, and `related` as references. `item_is_the_place` says whether the item may stand for the line |
 | `probes` | `{ ref, outcome, probe, reason }` for each finding that the prober worked on; `finish` compares it with the records |
@@ -457,7 +506,7 @@ The workflow returns `{ version, reviewed, finding_count, findings, harmless, pu
 | `harmless` | Signals that an agent cleared, with its reason |
 | `addresses`, `files`, `fingerprint` | Hosts that the files name, the files, and a hash over their names and content |
 
-Known findings of a deep-dive and toolchain checks do not mix: only folders named `<time>-deep-dive` are records.
+Known findings of a deep-dive and toolchain checks do not mix: only folders named `<time>-deep-dive` and `<time>-asvs` are records.
 
 **Signals** (`signals.py`) are places that code finds: hidden, direction-changing and invisible characters, look-alike letters, control characters, comments, text out of view, encoded content, code that is downloaded and run, packages without a version, wide permissions, weakened protection, telling variables, access to secrets, data that is sent, changes to the machine, steering words, and instructions from elsewhere. Each has to end in a finding or be cleared by an agent. One that nobody judged is an open finding by `signals`, without a severity. Hidden text and changes of direction stay open whatever an agent says.
 

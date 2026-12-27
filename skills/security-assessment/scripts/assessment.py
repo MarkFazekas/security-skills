@@ -2,10 +2,10 @@
 """Does the file work before and after the workflow, which cannot reach files itself.
 
 Usage:
-  python3 -E assessment.py preflight REPO [--output FOLDER] [--probes] [--ignore-profile]
+  python3 -E assessment.py preflight REPO [--asvs [LEVEL]] [--output FOLDER] [--probes] [--ignore-profile]
       print what the user decides about: size, scanners, and who could read a report in the
       repo. It writes nothing, starts no scanner and installs nothing
-  python3 -E assessment.py prepare REPO --approved-agents N [--output repo|FOLDER]
+  python3 -E assessment.py prepare REPO --approved-agents N [--asvs [LEVEL]] [--output repo|FOLDER]
                                    [--scanners NAME,NAME] [--probes [open-network]] [--ignore-profile]
       after the approval: run the chosen scanners, make a run folder with the inventory and
       the shares of the finders, print the arguments for the workflow
@@ -13,6 +13,9 @@ Usage:
       turn the result of the workflow into workflow-result.json, findings.json and
       report.md. Without RESULT_FILE it reads workflow-result.json in the run folder.
       A run folder outside the repo needs --repo
+
+--asvs judges the requirements of the OWASP ASVS up to LEVEL instead of searching for weaknesses.
+Without LEVEL, the profile of the repo decides, or else it is 2.
 
 Everything written passes through redact.py. The formats are described in docs/formats.md.
 """
@@ -27,6 +30,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import asvs
 import guidance
 import inventory
 import known
@@ -48,7 +52,7 @@ CLAIM_FIELDS = (
     "fix", "verification", "uncertainty", "confidence",
 )
 # Values that the workflow makes or that come from a fixed list. Only free text can hold a secret.
-FIXED_FIELDS = {"mode", "ai_component", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
+FIXED_FIELDS = {"mode", "ai_component", "requirements", "verdict", "section", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
                 "evidence_basis", "outcome", "probe", "perspective", "phase", "shares"}
 
 
@@ -65,13 +69,27 @@ def look(repo, ignore_profile):
     return listed, clean_profile(profile, listed, cleaner_for(repo)), files
 
 
-def check(repo, base=None, ignore_profile=False, probing=False):
+def asvs_level(asked, profile):
+    """The level and where it comes from, or None for a deep-dive. `asked` is a level, or 0 when only the mode was asked for."""
+    if asked is None:
+        return None
+    if asked:
+        return asked, "request"
+    return profile["settings"]["asvs_level"], "profile" if any(change["field"] == "asvs_level" for change in profile["changes"]) else "default"
+
+
+def check(repo, base=None, ignore_profile=False, probing=False, asked=None):
     """What the user decides about before the run."""
     repo = Path(repo).resolve()
     listed, profile, files = look(repo, ignore_profile)
     inside, outside = repo / inventory.ASSESSMENTS, preflight.outside_folder(repo, base)
     record = known.load(record_folders(repo, outside), today(), cleaner_for(repo))
-    finders = shares.divide(listed["items"])
+    standard = asvs_level(asked, profile)
+    refuse_with_asvs(standard, probing, ())
+    if standard:
+        size = size_of_asvs(listed["items"], *standard, known.batches(record["findings"]), profile)
+    else:
+        size = size_of(listed["items"], shares.divide(listed["items"]), [], known.batches(record["findings"]), profile, probing)
     return {
         "repo": str(repo),
         "visibility": preflight.visibility(repo),
@@ -79,14 +97,14 @@ def check(repo, base=None, ignore_profile=False, probing=False):
             "in_repo": str(inside), "earlier_runs_in_repo": preflight.earlier_runs(inside),
             "outside": str(outside), "earlier_runs_outside": preflight.earlier_runs(outside),
         },
-        "size": size_of(listed["items"], finders, [], known.batches(record["findings"]), profile, probing),
-        "scanners": scanners.survey(repo, files),
+        "size": size,
+        "scanners": None if standard else scanners.survey(repo, files),
         "probes": {"on": probing, "isolation": probe.isolation() if probing else None},
         "profile": profile,
     }
 
 
-def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probing=None):
+def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probing=None, asked=None):
     repo = Path(repo).resolve()
     listed, profile, files = look(repo, ignore_profile)
     folder = output_folder(repo, output)
@@ -94,12 +112,14 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probin
     now = datetime.now(timezone.utc)
     record = known.load(record_folders(repo, folder), today(), cleaner_for(repo))
     to_check, left_out = known.batches(record["findings"])
-    suitable = scanners.survey(repo, files)
+    standard = asvs_level(asked, profile)
+    refuse_with_asvs(standard, probing, chosen)
+    suitable = [] if standard else scanners.survey(repo, files)
     for name in chosen:
         if not any(entry["name"] == name and entry["installed"] for entry in suitable):
             raise ValueError(f"{name} is not a scanner that is installed and suits this repo; see preflight")
-    finders = shares.divide(listed["items"])
-    most = size_of(listed["items"], finders, [], (to_check, left_out), profile, probing)["agents_at_most"]
+    most = (size_of_asvs(listed["items"], *standard, (to_check, left_out), profile) if standard else
+            size_of(listed["items"], shares.divide(listed["items"]), [], (to_check, left_out), profile, probing))["agents_at_most"]
     if approved is None or approved < most:
         raise ValueError(f"this assessment can take {most} agents, and "
                          + ("nobody approved it" if approved is None else f"only {approved} were approved")
@@ -107,10 +127,11 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probin
     setting = probe_setting(probing)
     leads, results = scanners.run(repo, list(dict.fromkeys(chosen)), files, cleaner_for(repo))
     items = listed["items"] + leads
-    finders = shares.divide(items)
-    rest = shares.rest(items, finders)
+    finders = [] if standard else shares.divide(items)
+    rest = [] if standard else shares.rest(items, finders)
+    verifiers = asvs.divide(standard[0]) if standard else []
 
-    run_dir = make_run_dir(folder, f"{now.strftime('%Y%m%dT%H%M%SZ')}-deep-dive")
+    run_dir = make_run_dir(folder, now.strftime("%Y%m%dT%H%M%SZ"), "asvs" if standard else "deep-dive")
     write_json(run_dir / "known.json", {**record, "not_rechecked": [finding["id"] for finding in left_out]})
     (run_dir / "known").mkdir()
     for number, batch in enumerate(to_check, 1):
@@ -126,6 +147,11 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probin
         fields = ("id", "kind", "file", "line", "test_code", "lead")
         own = [{key: item[key] for key in fields if key in item} for item in share["items"]]
         write_json(run_dir / "shares" / f"{share['id']}.json", {**share, "items": own})
+    if standard:
+        (run_dir / "requirements").mkdir()
+        for share in verifiers:
+            write_json(run_dir / "requirements" / f"{share['id']}.json", asvs.share_file(share))
+        write_json(run_dir / "asvs.json", {"version": 1, "level": standard[0], "level_from": standard[1]})
     kinds = {perspective: Counter(item["kind"] for item in items if perspective in item["perspectives"])
              for perspective in shares.PASSES}
 
@@ -141,9 +167,10 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probin
         "approved_agents": approved,
         "finders": [counted(finder) for finder in finders],
         "profile": profile,
-        "refutation": {"batch": shares.REFUTATION_BATCH, "max_refuters": shares.MAX_REFUTERS},
+        "refutation": {"batch": shares.REFUTATION_BATCH, "max_refuters": min(shares.MAX_REFUTERS, len(verifiers) or shares.MAX_REFUTERS)},
+        "asvs": asvs.arguments(*standard, verifiers) if standard else None,
         "gaps": {
-            "rounds": shares.GAP_ROUNDS, "max_finders": shares.MAX_GAP_FINDERS, "max_refuters": shares.MAX_GAP_REFUTERS,
+            "rounds": 0 if standard else shares.GAP_ROUNDS, "max_finders": shares.MAX_GAP_FINDERS, "max_refuters": shares.MAX_GAP_REFUTERS,
             "share": shares.SHARE, "items": kinds, "rest": [counted(share) for share in rest],
         },
         # Only numbers: what scanners and the known findings say never passes through the arguments.
@@ -152,7 +179,31 @@ def prepare(repo, approved, chosen=(), output=None, ignore_profile=False, probin
                    "seconds": probe.SECONDS, "max_seconds": probe.MAX_SECONDS, "memory_mb": probe.MEMORY_MB,
                    "network": setting["network"]} if setting["on"] else None,
         "known": [{"id": f"known-{number}", "findings": len(batch)} for number, batch in enumerate(to_check, 1)],
-        "size": size_of(items, finders, rest, (to_check, left_out), profile, probing),
+        "size": size_of_asvs(items, *standard, (to_check, left_out), profile) if standard
+        else size_of(items, finders, rest, (to_check, left_out), profile, probing),
+    }
+
+
+def refuse_with_asvs(standard, probing, chosen):
+    """A verdict on a requirement rests on code that somebody read. Scanners and probes belong to a deep-dive."""
+    if standard and (probing or chosen):
+        raise ValueError("the ASVS mode uses no scanners and no probes. Leave them out, or run a deep-dive with them")
+
+
+def size_of_asvs(items, level, came_from, batches, profile):
+    """For the approval, like size_of()."""
+    to_check, left_out = batches
+    verifiers = asvs.divide(level)
+    matching = any(not document["problem"] for document in profile["decisions"])
+    return {
+        "inventory_items": len(items),
+        "asvs_level": level, "asvs_level_from": came_from,
+        "requirements": sum(len(section["requirements"]) for share in verifiers for section in share["sections"]),
+        "verifiers": len(verifiers),
+        "known_findings": sum(map(len, to_check)) + len(left_out),
+        "agents_at_least": 1 + len(verifiers) + len(to_check),
+        "agents_at_most": 1 + len(verifiers) + asvs.MAX_RETRIES + min(shares.MAX_REFUTERS, len(verifiers)) + asvs.MAX_CHECKERS
+        + len(to_check) + 1 + matching,
     }
 
 
@@ -221,17 +272,23 @@ def today():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def make_run_dir(output, name):
-    """A new folder for each run, also for two in one second. An earlier record is never replaced."""
+def make_run_dir(output, second, mode):
+    """A new folder for each run, also for two in one second. An earlier record is never replaced.
+
+    The number tells the order of runs in one second, so runs of both modes share it.
+    """
     output.mkdir(parents=True, exist_ok=True)
     for number in range(1, 100):
-        folder = output / (name if number == 1 else f"{name}-{number}")
+        suffix = "" if number == 1 else f"-{number}"
+        folder = output / f"{second}-{mode}{suffix}"
+        if any((output / f"{second}-{other}{suffix}").exists() for other in ("deep-dive", "asvs")):
+            continue
         try:
             folder.mkdir()
             return folder
         except FileExistsError:
             continue
-    raise ValueError(f"{output / name} exists already")
+    raise ValueError(f"{output / second} exists already")
 
 
 def finish(run_dir, result_file=None, repo=None):
@@ -257,6 +314,9 @@ def finish(run_dir, result_file=None, repo=None):
             f"the result holds {len(result['findings'])} of "
             f"{result['finding_count']} findings: save the whole result again"
         )
+    standard = read_json(run_dir / "asvs.json") if (run_dir / "asvs.json").is_file() else None
+    if bool(standard) != bool(result.get("asvs")):
+        raise ValueError("this result belongs to another kind of assessment than the run folder")
     assigned = [read_json(path) for path in sorted((run_dir / "shares").glob("*.json"))]
     ran = {finder["id"] for finder in result["finders"]}
     lost = [{"phase": "Find", "detail": f"{finder['id']} is missing from the result"}
@@ -264,6 +324,10 @@ def finish(run_dir, result_file=None, repo=None):
     created = datetime.now(timezone.utc)
     source = source_for(repo, cleaner)
     built, ids = build_findings(result["findings"], repo, listed["items"], today(), source)
+    if standard:
+        real = {entry["id"] for section in asvs.sections(standard["level"]) for entry in section["requirements"]}
+        for finding in built:
+            finding["asvs"] = [name for name in finding["asvs"] if name in real]
     lost += add_known(built, ids, record, result["known"], source)
     for finding in built:
         finding["advisories"] = scanners.advisories_in(texts_of(finding), leads)
@@ -276,6 +340,7 @@ def finish(run_dir, result_file=None, repo=None):
     not_accepted = accept_decisions(result["decisions"] + earlier_decisions(built, record), built, ids, documents)
     set_deadlines(built, profile["settings"]["fix_deadline_days"])
     groups, not_grouped = build_groups(result["groups"], built, ids)
+    matrix, not_judged = asvs.build(result["asvs"], standard["level"], standard["level_from"], built, source) if standard else (None, [])
     findings = {
         "format": report.FORMAT,
         "version": report.VERSION,
@@ -287,15 +352,20 @@ def finish(run_dir, result_file=None, repo=None):
         "findings": built,
         "groups": groups,
         "profile": profile,
-        "scanners": checked["scanners"],
-        "probes": {**checked["probes"], "runs": len(probe.records(run_dir)[0])},
+        "asvs": matrix,
+        "scanners": None if standard else checked["scanners"],
+        "probes": None if standard else {**checked["probes"], "runs": len(probe.records(run_dir)[0])},
         "map": result["map"],
-        "coverage": {**build_coverage(result["finders"], assigned, listed), "ai_component": result.get("ai_component", "unknown")},
-        "gaps": result["gaps"] + failed + lost + not_accepted + not_grouped,
+        "coverage": {**(build_coverage(result["finders"], assigned, listed) if not standard else no_coverage(listed)),
+                     "ai_component": result.get("ai_component", "unknown")},
+        "gaps": result["gaps"] + failed + lost + not_judged + not_accepted + not_grouped,
     }
+    if matrix:
+        (run_dir / "asvs-matrix.csv").write_bytes(asvs.to_csv(matrix).encode())
     write_json(run_dir / "findings.json", findings)
     (run_dir / "report.md").write_text(report.render(findings), encoding="utf-8")
-    return {"findings": str(run_dir / "findings.json"), "report": str(run_dir / "report.md")}
+    return {"findings": str(run_dir / "findings.json"), "report": str(run_dir / "report.md"),
+            **({"matrix": str(run_dir / "asvs-matrix.csv")} if matrix else {})}
 
 
 def read_result(path, repo):
@@ -376,6 +446,7 @@ def clean_result(result, repo, known_items, cleaner, record):
     # An agent may describe a secret without the code that gives it away; its file shows it.
     places = [claim["file"] for claim in claims] + [finding["location"]["file"] for finding in record["findings"]
                                                   if finding["status"] in known.OPEN]
+    places += [entry["file"] for row in (result.get("asvs") or {"rows": []})["rows"] for entry in row["evidence"]]
     for file in sorted({inside_repo(cleaner.tokens(place)) for place in places}):
         cleaner.learn("\n".join(source_lines(repo, file)))
     # This run may know a value that the earlier ones did not recognise.
@@ -425,7 +496,7 @@ def build_findings(reported, repo, items, day, source):
         "other_reports": [{"reported_by": other["reported_by"], **claim_fields(other)}
                           for other in finding["other_reports"]],
         "related": [ids[ref] for ref in finding["related"]],
-        "asvs": [],
+        "asvs": finding.get("requirements", []),
         "first_seen": day,
         "known": None,
         "fix_deadline": None,
@@ -683,6 +754,12 @@ def build_coverage(finders, assigned, listed):
     }
 
 
+def no_coverage(listed):
+    """An ASVS run is complete when every requirement has a verdict. No agent has to check the items of the inventory."""
+    return {"items": len(listed["items"]), "checks": 0, "checked": 0, "gap_rounds": 0, "by_perspective": {}, "unchecked": [],
+            "not_read": listed["not_read"], "other_files": listed["other_files"]}
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -700,6 +777,9 @@ def main():
         command.add_argument("folder", metavar="REPO")
         command.add_argument("--ignore-profile", action="store_true", help=f"assess without {repo_profile.FILE}")
     checking.add_argument("--probes", action="store_true", help="the user asked for local probes")
+    for command in (checking, preparing):
+        command.add_argument("--asvs", nargs="?", type=int, const=0, choices=(0, *asvs.LEVELS), metavar="LEVEL",
+                             help="judge the requirements of the OWASP ASVS up to this level")
     preparing.add_argument("--probes", nargs="?", const="on", choices=("on", "open-network"),
                            help="run local probes; open-network when the user accepts that they are not cut off")
     checking.add_argument("--output", metavar="FOLDER", help="where assessments outside the repo are kept, "
@@ -714,11 +794,11 @@ def main():
     options = parser.parse_args()
     try:
         if options.command == "preflight":
-            answer = check(options.folder, options.output, options.ignore_profile, options.probes)
+            answer = check(options.folder, options.output, options.ignore_profile, options.probes, options.asvs)
         elif options.command == "prepare":
             chosen = [name.strip() for name in options.scanners.split(",") if name.strip()]
             answer = prepare(options.folder, options.approved_agents, chosen, options.output, options.ignore_profile,
-                             options.probes)
+                             options.probes, options.asvs)
         else:
             answer = finish(options.folder, options.result, options.repo)
     except KeyError as error:
