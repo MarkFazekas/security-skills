@@ -310,6 +310,8 @@ def finding_section(finding, notes, others):
         ("Quoted code", "data from the assessed repo\n\n" + block(finding["quoted_code"])),
         ("Cause", plain(finding["cause"])),
         ("Exploit condition", plain(finding["exploit_condition"])),
+        ("Attack path", " → ".join(plain(finding["flow"][part]) or "not named" for part in ("source", "path", "effect"))
+         if finding.get("flow") else "Not described apart from the condition"),
         ("Fix", plain(finding["fix"])),
         ("Verify the fix", plain(finding["verification"])),
         ("Not certain", plain(finding["uncertainty"]) or "Nothing stated"),

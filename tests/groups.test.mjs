@@ -7,6 +7,7 @@ import { assess, makeRepo, script } from './harness.mjs'
 const files = { 'app.py': '# 1\n# 2\n# 3\n# 4\n# 5\n# 6\n# 7\n# 8\n# 9\n' }
 const claim = (title, i) => ({
   ...quadraticRegex, title, file: 'app.py', line: i + 1, cwe: `CWE-${2000 + i}`, quoted_code: `# ${i + 1}`, cause: `Cause of ${title}.`,
+  flow: { source: 'A visitor.', path: 'Through the page.', effect: 'It stops.' },
 })
 const run = (t, titles, rater, refuter = rules('likely')) => assess(t, { files, agents: {
   finder: finders({ 'ai-1': titles.map(claim) }), refuter, rater,
@@ -19,7 +20,7 @@ test('findings that one change fixes stand under the worst of them, each with it
   const result = await run(t, ['No log', 'Shell', 'No limit', 'Alone'],
     ratesByTitle({ 'No log': 'low', Shell: 'critical', 'No limit': 'high', Alone: 'medium' }, { groups: [['No log', 'Shell', 'No limit']] }),
     ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({
-      ref, reason: 'Seen.', verdict: title === 'No limit' ? 'confirmed' : 'likely',
+      ref, defence: 'none', reason: 'Seen.', verdict: title === 'No limit' ? 'confirmed' : 'likely',
     })) }))
   const found = byTitle(result)
   assert.deepEqual(result.findings.groups, [{
@@ -57,7 +58,7 @@ test('a grouping that cannot be right is not applied, loses nothing and is a gap
         for (const group of answer.groups) group.refs = group.refs.map(ref => ref === 'Wrong' ? 'C5' : ref)
         return answer
       }, ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({
-        ref, reason: 'Seen.', verdict: title === 'Wrong' ? 'refuted' : 'likely',
+        ref, defence: 'none', reason: 'Seen.', verdict: title === 'Wrong' ? 'refuted' : 'likely',
       })) }))
       assert.deepEqual(result.findings.groups, [])
       assert.deepEqual(heads(result.report), ['A', 'B', 'C'])
@@ -92,7 +93,7 @@ test('hardening advice stands apart, unless the evidence or the severity says it
     ratesByTitle({ 'Cookie flag': 'medium', Proven: 'medium', Severe: 'high', Unverified: 'medium', Plain: 'medium' },
       { hardening: titles.slice(0, 4) }),
     ({ prompt }) => ({ verdicts: claims(prompt).filter(({ title }) => title !== 'Unverified').map(({ ref, title }) => ({
-      ref, reason: 'Seen.', verdict: title === 'Proven' ? 'confirmed' : 'needs-manual-check',
+      ref, defence: 'none', reason: 'Seen.', verdict: title === 'Proven' ? 'confirmed' : 'needs-manual-check',
     })) }))
   assert.deepEqual(result.findings.findings.filter(f => f.hardening).map(f => f.title), ['Cookie flag'])
   assert.deepEqual(heads(result.report).sort(), ['Plain', 'Proven', 'Severe', 'Unverified'])

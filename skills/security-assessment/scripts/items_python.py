@@ -5,7 +5,7 @@ import re
 import tokenize
 import warnings
 
-from items_text import Matcher, rules
+from items_text import MODEL_HOST, Matcher, rules
 
 SEGMENT = 300   # bytes that identify an item within its file
 MAX_DEPTH = 12  # parts of a dotted name that are looked at
@@ -100,11 +100,42 @@ CALLS = rules(
     ("model-call", "pipeline", r"\Atransformers\Z"),
     ("model-call", "query", r"\A(?:claude_agent_sdk|claude_code_sdk)\Z"),
     ("model-call", "run run_sync run_stream run_streamed", r"\A(?:pydantic_ai\.Agent\(\)|agents\.Runner)\Z"),
-    ("agent-tool", "StructuredTool FunctionTool", None),
+    ("model-call", "complete complete_async stream stream_async parse", r"(?:^|\.)chat\Z", r"\bmistralai\b"),
+    ("model-call", "send_message send_message_stream", r"(?i)chat\w*(?:\(\))?\Z", r"\bgoogle\.genai\b|\bfrom google import genai\b|generativeai|vertexai"),
+    ("model-call", "create create_and_poll create_and_stream stream submit_tool_outputs", r"(?:^|\.)runs\Z", r"\bopenai\b"),
+    ("model-call", "responses aresponses text_completion", r"\Alitellm\Z"),
+    ("model-call", "tool_runner ChatOllama ChatGroq ChatMistralAI ChatCohere ChatVertexAI ChatBedrockConverse create_tool_calling_agent "
+                   "create_openai_functions_agent create_openai_tools_agent initialize_agent create_sql_agent "
+                   "create_pandas_dataframe_agent create_csv_agent LLMChain RetrievalQA ConversationalRetrievalChain "
+                   "create_retrieval_chain as_query_engine as_chat_engine FunctionAgent ReActAgent AgentWorkflow AssistantAgent "
+                   "UserProxyAgent ConversableAgent initiate_chat ChatCompletionAgent OpenAIGenerator OpenAIChatGenerator "
+                   "AnthropicChatGenerator ToolCallingAgent CodeAgent LlmAgent ClaudeSDKClient ClaudeAgentOptions", None),
+    ("model-call", "create_agent", r"\Alangchain(?:\.\w+)*\Z"),
+    ("model-call", "Agent Crew", r"\A(?:agents|pydantic_ai|crewai|agno|phi|strands|google\.adk|agent_framework|livekit)(?:\.\w+)*\Z"),
+    ("model-call", "kickoff kickoff_async", r".", r"\bcrewai\b"),
+    ("model-call", "ChainOfThought Predict ReAct ProgramOfThought LM", r"\Adspy\Z"),
+    ("retrieval", "similarity_search similarity_search_with_score similarity_search_by_vector asimilarity_search "
+                  "similarity_search_with_relevance_scores max_marginal_relevance_search as_retriever get_relevant_documents "
+                  "near_text near_vector near_object query_points search_points upsert_points from_documents afrom_documents "
+                  "from_texts afrom_texts add_documents aadd_documents add_texts aadd_texts cosine_distance l2_distance "
+                  "max_inner_product VectorStoreIndex", None),
+    ("retrieval", "query upsert fetch search", r"(?i)(?:^|[._])(?:index|pinecone\w*)(?:\(\))?\Z", r"(?i)\bpinecone\b"),
+    ("retrieval", "query get add upsert update", r"(?i)collection(?:\(\))?\Z", r"\bchromadb\b"),
+    ("retrieval", "search scroll upsert recommend retrieve", r"(?i)(?:qdrant\w*|client)(?:\(\))?\Z", r"\bqdrant_client\b"),
+    ("retrieval", "bm25 hybrid fetch_objects", r"\.query\Z"),
+    ("retrieval", "search query insert upsert hybrid_search", r"(?i)(?:milvus\w*|client|collection)(?:\(\))?\Z", r"\bpymilvus\b"),
+    ("retrieval", "search add", r"(?i)index\w*\Z", r"\bfaiss\b"),
+    ("retrieval", "search", r"(?i)(?:table|tbl)(?:\(\))?\Z", r"\blancedb\b"),
+    ("retrieval", "add search get_all", r"\Amem0(?:\.\w+)*\(\)\Z"),
+    ("retrieval", "put aput search asearch", r"(?i)(?:^|[._])store\Z", r"\blanggraph\b"),
+    ("agent-tool", "StructuredTool FunctionTool ToolNode PythonREPLTool PythonAstREPLTool ShellTool BashProcess HostedMCPTool "
+                   "CodeInterpreterTool ComputerTool WebSearchTool FileSearchTool LocalShellTool", None),
     ("agent-tool", "from_function", r"Tool\Z"),
     ("agent-tool", "Tool", r"\A(?:langchain\w*|mcp|pydantic_ai|agents)(?:\.\w+)*\Z"),
     ("agent-tool", "add_tool bind_tools", None),
-    ("mcp-server", "FastMCP create_sdk_mcp_server", None),
+    ("mcp-server", "FastMCP MCPServer create_sdk_mcp_server", None),
+    ("mcp-client", "stdio_client sse_client streamablehttp_client streamable_http_client MCPServerStdio MCPServerSse "
+                   "MCPServerStreamableHttp MCPServerHTTP MultiServerMCPClient MCPToolset McpToolset MCPClient", None),
     ("mcp-server", "Server", r"\Amcp\.server(?:\.\w+)*\Z"),
 )
 
@@ -119,6 +150,10 @@ DECORATORS = rules(
 
 ENDPOINT_CLASS = re.compile(r"(?:View|ViewSet|Resource|HTTPEndpoint|WebSocketEndpoint|Consumer|RequestHandler)\Z")
 TOOL_CLASS = re.compile(r"(?:^|\.)BaseTool\Z")
+HOST = re.compile(MODEL_HOST)
+# Tools that the provider or the client runs, by the type in the request.
+BUILT_IN_TOOL = re.compile(r"(?:computer|bash|text_editor|code_execution|web_search|web_fetch)_\d{8}|code_interpreter|file_search"
+                           r"|computer_use_preview|web_search(?:_preview)?|local_shell|mcp")
 REGEX_NAME = re.compile(r"(?i)(?:^|_)(?:regex(?:es)?|regexps?|patterns?|re)\Z")
 SQL = re.compile(
     r"\s{0,200}(?:SELECT\s.{1,300}?\sFROM\s|INSERT\s{1,8}INTO\s|DELETE\s{1,8}FROM\s|UPDATE\s{1,8}\S{1,80}\s{1,8}SET\s)",
@@ -170,6 +205,8 @@ def python_items(text, path):
                 kinds.add("shell")
             if any(SQL.match(_leading_text(argument)) for argument in node.args[:2]):
                 kinds.add("database")
+            if any(HOST.search(_leading_text(argument)) for argument in (*node.args[:2], *(k.value for k in node.keywords))):
+                kinds.add("model-call")
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:
                 target = decorator.func if isinstance(decorator, ast.Call) else decorator
@@ -188,10 +225,13 @@ def python_items(text, path):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(REGEX_NAME.search(_last_name(target)) for target in targets) and _is_text(node.value):
                 kinds.add("regex")
+            if HOST.search(_leading_text(node.value)):
+                kinds.add("model-call")
         elif isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
                 key, value = (n.value if isinstance(n, ast.Constant) else None for n in (key, value))
-                if key in ("input_schema", "inputSchema") or (key == "type" and value == "function"):
+                if key in ("input_schema", "inputSchema") or (key == "type" and isinstance(value, str)
+                                                                  and (value == "function" or BUILT_IN_TOOL.fullmatch(value))):
                     kinds.add("agent-tool")
         for kind in kinds:
             yield item(kind, node)

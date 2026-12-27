@@ -43,7 +43,7 @@ RESULT_VERSION = 5
 SKILL = Path(__file__).resolve().parent.parent
 
 CLAIM_FIELDS = (
-    "title", "kind", "cwe", "location", "quoted_code", "cause", "exploit_condition", "scenario", "evidence",
+    "title", "kind", "cwe", "location", "quoted_code", "cause", "exploit_condition", "scenario", "flow", "evidence",
     "fix", "verification", "uncertainty", "confidence",
 )
 # Values that the workflow makes or that come from a fixed list. Only free text can hold a secret.
@@ -605,6 +605,7 @@ def claim_fields(claim):
         "location": {"file": claim["file"], "line": claim["line"], "symbol": claim["symbol"]},
         # Finders only read. Whether something was measured is decided in apply_probes.
         "evidence": {"basis": "read", "text": claim["evidence"]},
+        "flow": claim.get("flow") if any((claim.get("flow") or {}).values()) else None,
     }
     return {field: claim[field] for field in CLAIM_FIELDS}
 

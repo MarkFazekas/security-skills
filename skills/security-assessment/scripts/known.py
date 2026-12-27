@@ -134,6 +134,7 @@ def _record(given, recorded, today, cleaner):
         "id": matching(given["id"], r"F-[0-9a-f]{10}"),
         "kind": matching(given["kind"], r"[a-z0-9-]{1,40}"),
         **{field: text(given[field]) for field in TEXTS},
+        "flow": given.get("flow") and {part: text(given["flow"][part]) for part in ("source", "path", "effect")},
         "location": {"file": path(location["file"]), "line": line(location["line"]), "symbol": text(location["symbol"])},
         "evidence": {"basis": one_of(given["evidence"]["basis"], ("read", "measured")), "text": text(given["evidence"]["text"])},
         "confidence": one_of(given["confidence"], ("high", "medium", "low")),

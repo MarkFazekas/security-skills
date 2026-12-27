@@ -167,7 +167,7 @@ test('a decision that cannot be checked accepts nothing and is a gap', async t =
   })
   await t.test('a refuted finding stays refuted', async t => {
     const run = await withDecisions(t, covers(['B', 'docs/decisions.md', 'We accept that visitors can list all product names']), {
-      refuter: ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({ ref, verdict: title === 'B' ? 'refuted' : 'likely', reason: 'x' })) }),
+      refuter: ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({ ref, verdict: title === 'B' ? 'refuted' : 'likely', defence: 'none', reason: 'x' })) }),
     })
     assert.equal(run.findings.findings[1].accepted_decision, null)
   })

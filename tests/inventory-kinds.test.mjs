@@ -103,6 +103,55 @@ SCHEMA = {"name": "search", "input_schema": {}}  # «agent-tool»
 client.messages.create(tools=[SCHEMA], messages=[])  # «model-call»
 ` })
 
+listsWhatIsMarked('Python: retrieval, agents and MCP clients', { 'rag.py': `
+import chromadb, requests
+from agents import Agent, Runner
+from crewai import Crew
+from google import genai
+from langchain_chroma import Chroma
+from mcp.client.stdio import stdio_client
+from mem0 import Memory
+from pinecone import Pinecone
+URL = "https://api.openai.com/v1/chat/completions"  # «model-call»
+store = Chroma.from_documents(docs)  # «retrieval»
+store.similarity_search(question, filter={"tenant": tenant})  # «retrieval»
+collection = chromadb.Client().get_collection("all")
+collection.query(query_texts=[question])  # «retrieval»
+Pinecone().Index("all").query(vector=v)  # «retrieval»
+memory = Memory()
+memory.add(text, user_id=user)  # «retrieval»
+bot = Agent(name="helper", tools=[{"type": "web_search"}])  # «model-call agent-tool»
+Runner.run_sync(bot, text)  # «model-call»
+Crew(agents=[bot]).kickoff()  # «model-call model-call»
+chat = genai.Client().chats.create(model="m")
+chat.send_message(text)  # «model-call»
+stdio_client(params)  # «mcp-client»
+requests.post(f"http://ollama:11434/api/{path}")  # «http-client model-call»
+`, 'telegram.py': `
+bot.send_message(chat, text)
+index.search(x)
+store.put(x)
+queue.runs.create()
+` })
+
+listsWhatIsMarked('TypeScript: retrieval, agents and MCP clients', { 'rag.ts': `
+import { Pinecone } from '@pinecone-database/pinecone'
+import { Agent, run } from '@openai/agents'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+const index = new Pinecone().index('all')
+await index.query({ vector }) // «retrieval database»
+await index.namespace(tenant).query({ vector }) // «retrieval database»
+await store.similaritySearch(question, 4) // «retrieval»
+await supabase.rpc('match_documents', {}) // «retrieval database»
+const bot = new Agent({ tools: [webSearchTool()] }) // «model-call agent-tool»
+const more = createReactAgent({ llm }) // «model-call»
+new StdioClientTransport({ command }) // «mcp-client»
+await fetch('https://api.anthropic.com/v1/messages', {}) // «http-client model-call»
+`, 'http.ts': `
+import http from 'node:http'
+const agent = new Agent({ keepAlive: true })
+` })
+
 listsWhatIsMarked('TypeScript: Node', { 'server.ts': `
 import { exec } from 'node:child_process'
 import express from 'express'
@@ -196,7 +245,8 @@ test('files that are an item as a whole', t => {
     skill: ['.claude/skills/deploy/SKILL.md', '.claude/commands/ship.md'],
     hook: ['.claude/settings.json', 'hooks/hooks.json', '.husky/pre-commit'],
     'mcp-config': ['.mcp.json', '.cursor/mcp.json'],
-    'instruction-file': ['CLAUDE.md', 'api/AGENTS.md', '.cursor/rules/style.mdc', '.github/copilot-instructions.md'],
+    'prompt-file': ['app/prompts/support.md', 'bot/system_prompt.txt', 'x/summary.prompty', 'crew/config/agents.yaml'],
+    'instruction-file': ['.github/prompts/review.prompt.md', 'CLAUDE.md', 'api/AGENTS.md', '.cursor/rules/style.mdc', '.github/copilot-instructions.md'],
   }
   const files = Object.fromEntries(Object.values(kinds).flat().map(file => [file, '{}\n']))
   const { items } = JSON.parse(script('inventory.py', [makeRepo(t, { files: { ...files, 'README.md': 'x' } })]))

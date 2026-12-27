@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive`: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill runs a `deep-dive`: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -115,5 +115,6 @@ Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run
 1. Add the perspective to `PASSES` in `skills/security-assessment/scripts/shares.py`, with the number of independent finders, and its task to `PERSPECTIVES` in `workflows/deep-dive.js`.
 2. Write its guidance in `skills/security-assessment/references/perspectives/<perspective>.md`.
 3. For new inventory items, add rows to the tables in `skills/security-assessment/scripts/items_python.py` (syntax tree) and `items_text.py` (patterns for other languages, with bounded repeats only), or to `FILE_KINDS` in `inventory.py` for whole files. Map each new kind in `PERSPECTIVES_BY_KIND`; an item can belong to several perspectives. When a new kind stands for a whole file or handler, add it to `WIDE_ITEM` in the workflow.
-4. When the CWEs of its weaknesses are missing in `KINDS` in the workflow, add them. IDs of findings depend on that table.
-5. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.
+4. Guidance that only some repos need goes into files of its own that the perspective file points to, like `references/ai/`.
+5. When the CWEs of its weaknesses are missing in `KINDS` in the workflow, add them. IDs of findings depend on that table.
+6. Add a sample and a test. `tests/inventory-kinds.test.mjs` marks in example code which lines have to be listed.

@@ -20,6 +20,8 @@ Give one verdict for every finding, each on its own merits:
 
 A finding about a vulnerable dependency has two parts. That the version is affected rests on what a scanner reported, which your task tells you where to find; without such a report it is at most `needs-manual-check`. That the application is affected rests on the code: look for the call that reaches the vulnerable part, and refute the finding when nothing does.
 
+In `defence`, say what stops the weakness. `code` is a check, limit or missing right that holds whatever a model answers. `prompt` is an instruction to a model, a tool description, a model that judges, or a filter for suspicious words: a model can be talked past these, so they refute nothing, and the finding stays `likely` or `confirmed`. `none` when nothing stops it.
+
 Doubt alone is `likely` or `needs-manual-check`; `refuted` needs the defeating fact. That only one finder reported a weakness says nothing about whether it is real.
 
 Findings can describe the same place in different words. Judge each by what it says itself: a fact that defeats one may leave the other standing.

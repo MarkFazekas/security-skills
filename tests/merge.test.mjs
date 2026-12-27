@@ -93,7 +93,7 @@ test('merged reports with different verdicts become separate findings again', as
       'resource-exhaustion-2': [at(5, 'CWE-770', 'No rate limit')],
     }),
     refuter: ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({
-      ref, verdict: title === 'No page limit' ? 'refuted' : 'confirmed', reason: 'Seen.',
+      ref, verdict: title === 'No page limit' ? 'refuted' : 'confirmed', defence: 'none', reason: 'Seen.',
     })) }),
   } })
   assert.deepEqual(run.findings.findings.map(f => [f.title, f.status]).sort(), [
@@ -147,7 +147,7 @@ test('one rater rates every open finding, and the report starts with the worst',
   const run = await assess(t, { files, agents: {
     finder: finders({ 'injection-1': names.map((name, i) => at(i + 1, `CWE-${2000 + i}`, name)) }),
     refuter: ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({
-      ref, reason: 'Seen.', verdict: { Wrong: 'refuted', 'Bad and proven': 'confirmed' }[title] ?? 'likely',
+      ref, defence: 'none', reason: 'Seen.', verdict: { Wrong: 'refuted', 'Bad and proven': 'confirmed' }[title] ?? 'likely',
     })) }),
     rater: ratesByTitle(levels),
   } })
@@ -183,7 +183,7 @@ test('a rater that fails leaves findings unrated, and the report says so', async
 test('the most cautious verdict counts when merged reports are both upheld', async t => {
   const run = await assess(t, { files, agents: {
     finder: finders({ 'resource-exhaustion-1': [at(7, 'CWE-1333', 'A')], 'resource-exhaustion-2': [at(7, 'CWE-1333', 'B')] }),
-    refuter: ({ prompt }) => ({ verdicts: refs(prompt).map((ref, i) => ({ ref, verdict: ['confirmed', 'likely'][i], reason: 'x' })) }),
+    refuter: ({ prompt }) => ({ verdicts: refs(prompt).map((ref, i) => ({ ref, verdict: ['confirmed', 'likely'][i], defence: 'none', reason: 'x' })) }),
     rater: rates('info'),
   } })
   assert.equal(only(run).status, 'likely')

@@ -32,7 +32,7 @@ PERSPECTIVES_BY_KIND = {
     "endpoint": ["authorization", "injection", "resource-exhaustion", "business-logic"],
     **dict.fromkeys(("database", "dynamic-code", "file", "html-sink", "http-client", "parser", "shell"), ["injection"]),
     "regex": ["resource-exhaustion"],
-    **dict.fromkeys(("agent-tool", "mcp-server", "model-call"), ["ai"]),
+    **dict.fromkeys(("agent-tool", "mcp-client", "mcp-server", "model-call", "prompt-file", "retrieval"), ["ai"]),
     **dict.fromkeys(("ci-workflow", "dependency-manifest", "docker", "hook", "instruction-file", "mcp-config", "skill"),
                     ["supply-chain"]),
 }
@@ -77,6 +77,11 @@ FILE_KINDS = [(kind, re.compile(rf"(?:^|/)(?:{pattern})\Z")) for kind, pattern i
     ("skill", r"skill\.md|\.claude/commands/.+\.md|\.claude-plugin/[^/]+\.json"),
     ("hook", r"\.claude/settings(?:\.[^/]+)?\.json|hooks\.json|\.claude/hooks/.+|\.husky/[^/_][^/]*"),
     ("mcp-config", r"\.?mcp\.json|claude_desktop_config\.json"),
+    # What an application tells its model, as far as it lies in files of its own.
+    ("prompt-file",
+     r"(?<!\.github/)prompts?/.+\.(?:md|mdx|txt|j2|jinja2?|ya?ml|json|toml|xml|hbs|mustache|liquid)|[^/]+\.(?:prompt|prompty)"
+     r"|(?<!\.github/prompts/)[^/]+\.prompt\.(?:md|txt|ya?ml)|[^/]*(?:system|developer|agent)[_-]?(?:prompt|instructions?|message)s?[^/]*"
+     r"\.(?:md|txt|j2|jinja2?|ya?ml|json|xml)|config/(?:agents|tasks)\.ya?ml"),
     ("instruction-file",
      r"(?:claude|agents|gemini)(?:\.local)?\.md|\.cursorrules|\.windsurfrules|\.clinerules|\.cursor/rules/.+"
      r"|\.windsurf/rules/.+|\.clinerules/.+|\.claude/rules/.+\.md|\.claude/output-styles/.+\.md|agents/[^/]+\.md"

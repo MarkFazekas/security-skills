@@ -38,6 +38,13 @@ const APPROACHES = {
   2: 'Work backwards: list the effects that would hurt most from your perspective, find the code that causes them, and trace back who can reach it and what stands in the way. Another finder covers the same perspective; build your own picture from the code.',
 }
 
+// What untrusted text can cause and what a component may do at all are found by different work,
+// so the two finders of this perspective do not share a direction but a subject each.
+const AI_APPROACHES = {
+  1: 'Follow untrusted text to its effect: list every text that reaches a model and who can write it, then follow the answer of the model through the code to what it causes.',
+  2: 'Compare rights with the task: for each agent, tool and MCP server, write down what the feature needs, then what its code, credentials and arguments allow, and with whose rights it runs. Every right beyond the task that some text could make the model use is a finding. Another finder follows the text; build your own picture from the code.',
+}
+
 // Weaknesses of one kind can carry different CWE numbers, depending on who describes them.
 // A CWE that is not listed is a kind of its own.
 const KINDS = {
@@ -65,7 +72,7 @@ const KINDS = {
 const KIND_BY_CWE = new Map(Object.entries(KINDS).flatMap(([kind, cwes]) => cwes.map(cwe => [cwe, kind])))
 
 // Items that stand for a whole request handler or file. Two weaknesses there are often distinct.
-const WIDE_ITEM = /^(?:endpoint|ci-workflow|dependency-manifest|docker|hook|instruction-file|mcp-config|skill)-/
+const WIDE_ITEM = /^(?:prompt-file|endpoint|ci-workflow|dependency-manifest|docker|hook|instruction-file|mcp-config|skill)-/
 
 const text = description => ({ type: 'string', description })
 const object = properties => ({
@@ -87,6 +94,11 @@ const FINDER_ANSWER = object({
       cause: text('Why the code is weak'),
       exploit_condition: text('What must be true, and what access an attacker needs'),
       scenario: text('Concrete attack: who sends what, and what happens'),
+      flow: object({
+        source: text('The untrusted input, who controls it and where it enters, or empty'),
+        path: text('The steps from there to the effect, with file and line, or empty'),
+        effect: text('What it causes that its author may not cause, or empty'),
+      }),
       evidence: text('What in the code supports this, with file and line'),
       evidence_basis: { type: 'string', enum: ['read', 'measured'] },
       confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
@@ -103,6 +115,10 @@ const REFUTER_ANSWER = object({
     items: object({
       ref: text('Reference of the finding'),
       verdict: { type: 'string', enum: ['confirmed', 'likely', 'needs-manual-check', 'refuted'] },
+      defence: {
+        type: 'string', enum: ['code', 'prompt', 'none'],
+        description: 'What stops the weakness: code that runs whatever a model answers; prompt when it is only text to a model, a model that judges, or a filter that looks for suspicious words; none',
+      },
       reason: text('The deciding fact in the code, with file and line'),
     }),
   },
@@ -254,8 +270,13 @@ function finderPrompt(finder) {
 
 First read the guidance for your perspective: ${input.references_dir}/perspectives/${finder.perspective}.md
 ${shareNote(finder)}
-${APPROACHES[finder.pass] ?? APPROACHES[1]}
+${approachOf(finder)}
 The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}${excludedNote()}${finder.perspective === 'secrets' ? dataTypesNote() : ''}`
+}
+
+function approachOf({ perspective, pass }) {
+  const approaches = perspective === 'ai' ? AI_APPROACHES : APPROACHES
+  return approaches[pass] ?? approaches[1]
 }
 
 function shareNote({ items, shares, done = [] }) {
@@ -276,6 +297,8 @@ function dataTypesNote() {
   return dataTypes.length ? `\n\nThe owner also counts these types of data as sensitive:\n\n${asData(dataTypes)}` : ''
 }
 
+const complete = flow => [flow.source, flow.path, flow.effect].every(part => part.trim() !== '')
+
 // One round of the search. Merging needs the findings of all of its finders.
 const search = (finders, phase) => parallel(finders.map(finder => async () => {
   const answer = await ask('finder', finder.id, phase, finderPrompt(finder), FINDER_ANSWER)
@@ -283,6 +306,9 @@ const search = (finders, phase) => parallel(finders.map(finder => async () => {
   if (answer && finder.items && !checked.length) {
     gaps.push({ phase, detail: `${finder.id} checked none of its ${finder.items} items` })
   }
+  // "Prompt injection is possible" is no finding: who writes the text and what it causes decide.
+  const unnamed = finder.perspective === 'ai' ? claims.filter(({ flow }) => !complete(flow)).length : 0
+  if (unnamed) gaps.push({ phase, detail: `${finder.id} reported ${unnamed} of ${claims.length} findings without the source of the untrusted input, the path and the effect` })
   return { ...finder, completed: answer !== null, checked, claims }
 }))
 
@@ -456,6 +482,10 @@ function judge(ref) {
     }
   }
   const [{ verdict, reason }] = own
+  // A model can be talked out of what its prompt says, so this refutes nothing, whatever the refuter concluded.
+  if (own.some(({ verdict, defence }) => verdict === 'refuted' && defence === 'prompt')) {
+    return { status: 'likely', refutation: { result: 'upheld', reason: `The only defence is an instruction to a model or a model's own judgement, which is no control. The refuter said: ${reason}` } }
+  }
   const result = { refuted: 'refuted', 'needs-manual-check': 'inconclusive' }[verdict] ?? 'upheld'
   return { status: verdict, refutation: { result, reason } }
 }
@@ -478,6 +508,7 @@ const findings = merge(reports).flatMap(group => {
     return {
       ref: main.ref,
       ...main.claim,
+      flow: (members.find(({ claim }) => complete(claim.flow)) ?? main).claim.flow,
       reported_by: members.map(member => member.finder).sort(),
       other_reports: others.map(other => ({ ...other.claim, reported_by: other.finder })),
       status,

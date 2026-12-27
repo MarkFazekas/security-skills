@@ -9,6 +9,11 @@ import re
 SEGMENT = 200  # characters that identify an item within its file
 
 
+# Where a model is called without a client library.
+MODEL_HOST = (r"api\.openai\.com|\.openai\.azure\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com"
+              r"|bedrock-runtime|openrouter\.ai/api|api\.(?:mistral|groq|cohere|deepseek|together|x|perplexity|fireworks)\.(?:ai|com|xyz)|api-inference\.huggingface\.co|:11434/(?:api|v1)|/v1/(?:chat/completions|messages|embeddings)\b")
+
+
 def rules(*rows):
     """Indexes (kind, names, receiver, mention) by the last part of the called name.
 
@@ -120,6 +125,14 @@ JAVASCRIPT_CALLS = rules(
                   "bypassSecurityTrustUrl bypassSecurityTrustResourceUrl", None),
     ("model-call", "create stream parse", r"(?:^|\.)(?:completions|responses|messages|embeddings)\Z"),
     ("model-call", "generate edit", r"(?:^|\.)images\Z"),
+    ("model-call", "complete stream parse", r"(?:^|\.)chat\Z", r"mistral"),
+    ("model-call", "sendMessage sendMessageStream", r"(?i)chat\w*\Z", r"@google/genai|generative-ai|vertexai"),
+    ("model-call", "createAndPoll createAndStream", r"(?:^|\.)runs\Z"),
+    ("model-call", "toolRunner ToolLoopAgent Experimental_Agent createReactAgent createAgent createToolCallingAgent AgentExecutor "
+                   "ChatOllama ChatGroq ChatMistralAI ChatVertexAI ChatBedrockConverse AzureChatOpenAI initChatModel asQueryEngine "
+                   "asChatEngine streamUI RealtimeAgent", None),
+    ("model-call", "Agent agent", "", r"@openai/agents|@mastra/core|@strands-agents|@google/adk|llamaindex|@voltagent"),
+    ("model-call", "generate definePrompt defineFlow", r"(?i)\A(?:ai|genkit)?\Z", r"\bgenkit\b"),
     ("model-call", "generateContent generateContentStream generateText streamText generateObject streamObject "
                    "embedMany useChat useCompletion ChatOpenAI ChatAnthropic ChatGoogleGenerativeAI "
                    "InvokeModelCommand InvokeModelWithResponseStreamCommand ConverseCommand ConverseStreamCommand", None),
@@ -129,9 +142,21 @@ JAVASCRIPT_CALLS = rules(
     ("model-call", "embed", "", r"""['"]ai['"]"""),
     ("model-call", "run", None, r"@openai/agents|\bAI\.run\("),
     ("agent-tool", "tool", None),
+    ("agent-tool", "FunctionTool ToolNode bindTools webSearchTool fileSearchTool codeInterpreterTool computerTool shellTool hostedMcpTool", None),
     ("agent-tool", "dynamicTool DynamicTool DynamicStructuredTool createTool defineTool betaZodTool registerTool "
                    "registerResource registerPrompt setRequestHandler", None),
+    ("retrieval", "similaritySearch similaritySearchWithScore similaritySearchVectorWithScore maxMarginalRelevanceSearch asRetriever "
+                  "queryPoints nearText nearVector hybridSearch fromDocuments fromTexts addDocuments addVectors cosineDistance "
+                  "l2Distance", None),
+    ("retrieval", "query upsert fetch deleteMany", r"(?i)(?:^|\.)\w*index\Z|\)\Z", r"@pinecone-database|@upstash/vector"),
+    ("retrieval", "query get add upsert", r"(?i)collection\Z", r"chromadb"),
+    ("retrieval", "search scroll upsert recommend", r"(?i)(?:qdrant|client)\w*\Z", r"@qdrant"),
+    ("retrieval", "bm25 hybrid fetchObjects", r"\.query\Z"),
+    ("retrieval", "search query insert hybridSearch", r"(?i)(?:milvus|client)\w*\Z", r"@zilliz/milvus"),
+    ("retrieval", "add search getAll", r"(?i)mem(?:ory|0)\w*\Z", r"\bmem0ai\b"),
     ("mcp-server", "McpServer createMcpHandler createSdkMcpServer FastMCP McpAgent", None),
+    ("mcp-client", "StdioClientTransport SSEClientTransport StreamableHTTPClientTransport createMCPClient experimental_createMCPClient "
+                   "MultiServerMCPClient MCPClient MCPServerStdio MCPServerSSE MCPServerStreamableHttp", None),
     ("mcp-server", "Server", "", r"modelcontextprotocol"),
 )
 
@@ -156,6 +181,8 @@ JAVASCRIPT_PATTERNS = [
     ("endpoint", re.compile(r"""addEventListener\(\s{0,8}['"](?:fetch|message)['"]""")),
     ("agent-tool", re.compile(r"""\b(?:input_schema|inputSchema)['"]?\s{0,4}:""")),
     ("agent-tool", re.compile(r"""\btype['"]?\s{0,4}:\s{0,4}['"]function['"]""")),
+    ("model-call", re.compile(rf"""(?:{MODEL_HOST})[^\s"'`]{{0,200}}""")),
+    ("retrieval", re.compile(r"""\.rpc\(\s{0,8}['"]match_""")),
     ("dynamic-code", re.compile(r"""(?<![\w$.])(?:require|import)\(\s{0,8}(?![\s"')])[^)]""")),
 ]
 USE_SERVER = re.compile(r"""["']use server["']""")
@@ -239,6 +266,7 @@ GENERAL_PATTERNS = [
     ("endpoint", re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b|php://input")),
     ("regex", re.compile(r"[=!]~[ \t]{0,4}(?:m|qr|s)?[/{]")),
     ("dynamic-code", re.compile(r"""\b(?:include|require)(?:_once)?[ \t(]{1,8}[^;\n'"]{0,40}\$|\.constantize\b""")),
+    ("model-call", re.compile(rf"""(?:{MODEL_HOST})[^\s"'`]{{0,200}}""")),
     ("agent-tool", re.compile(r"@Tool\b|\[McpServerTool\b|#\[tool\b|\[KernelFunction\b|\binput_schema\b")),
     ("parser", re.compile(r"\bjson_decode\b(?!\()|\bMarshal\.load\b(?!\()")),
 ]

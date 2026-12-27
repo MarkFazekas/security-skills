@@ -38,14 +38,14 @@ test('a finding without a verdict is unverified, not refuted', async t => {
   const second = { ...quadraticRegex, title: 'No limit on the slug', line: 9, symbol: 'SLUG' }
   const answers = {
     'one verdict is missing': ({ prompt }) => ({
-      verdicts: [{ ref: refs(prompt)[0], verdict: 'confirmed', reason: 'Seen.' }],
+      verdicts: [{ ref: refs(prompt)[0], verdict: 'confirmed', defence: 'none', reason: 'Seen.' }],
     }),
     'verdicts contradict each other': ({ prompt }) => {
       const [first, last] = refs(prompt)
       return { verdicts: [
-        { ref: first, verdict: 'confirmed', reason: 'Seen.' },
-        { ref: last, verdict: 'refuted', reason: 'Limited.' },
-        { ref: last, verdict: 'confirmed', reason: 'Seen.' },
+        { ref: first, verdict: 'confirmed', defence: 'none', reason: 'Seen.' },
+        { ref: last, verdict: 'refuted', defence: 'none', reason: 'Limited.' },
+        { ref: last, verdict: 'confirmed', defence: 'none', reason: 'Seen.' },
       ] }
     },
   }

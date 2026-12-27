@@ -60,7 +60,7 @@ test('a gap finder that reports a known weakness of the first round adds a repor
       'resource-exhaustion-1': { checked: [], findings: [quadraticRegex] }, 'resource-exhaustion-2': { checked: [], findings: [] },
     }, request => ({ ...everything(request), findings: [{ ...quadraticRegex, title: 'Same place, other words' }] })),
     refuter: ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({
-      ref, reason: 'Seen.', verdict: title === quadraticRegex.title ? 'confirmed' : verdict,
+      ref, defence: 'none', reason: 'Seen.', verdict: title === quadraticRegex.title ? 'confirmed' : verdict,
     })) }),
   })
   const same = await assess(t, { sample, agents: agents('confirmed') })

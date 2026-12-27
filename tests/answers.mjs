@@ -12,6 +12,7 @@ export const quadraticRegex = {
   cause: 'The pattern is retried from every space in a run of spaces.',
   exploit_condition: 'Anyone can post a comment, and its length is not limited.',
   scenario: 'A comment with 100,000 spaces followed by a letter blocks a worker.',
+  flow: { source: '', path: '', effect: '' },
   evidence: 'clean_comment passes the request text to TRAILING_SPACE.sub.',
   evidence_basis: 'read',
   confidence: 'high',
@@ -30,8 +31,8 @@ export const finders = byFinder => ({ label, share }) => ({
 })
 
 /** A refuter that gives every finding in its prompt the same verdict. */
-export const rules = (verdict, reason = 'Checked in the code.') => ({ prompt }) => ({
-  verdicts: refs(prompt).map(ref => ({ ref, verdict, reason })),
+export const rules = (verdict, reason = 'Checked in the code.', defence = 'none') => ({ prompt }) => ({
+  verdicts: refs(prompt).map(ref => ({ ref, verdict, defence, reason })),
 })
 
 /** The references of the findings a refuter was asked about. */

@@ -7,7 +7,7 @@ import { assess, makeRepo, ROOT, script } from './harness.mjs'
 
 const FIELDS = [
   'ID', 'Status', 'Severity', 'Fix deadline', 'First seen', 'Confidence', 'Weakness', 'Advisories', 'Location', 'Symbol', 'Quoted code',
-  'Cause', 'Exploit condition', 'Fix', 'Verify the fix', 'Not certain', 'Related findings', 'Fixed by the same change',
+  'Cause', 'Exploit condition', 'Attack path', 'Fix', 'Verify the fix', 'Not certain', 'Related findings', 'Fixed by the same change',
 ]
 
 const renderedFrom = (t, findings, options) => {
