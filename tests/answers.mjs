@@ -37,10 +37,25 @@ export const rules = (verdict, reason = 'Checked in the code.') => ({ prompt }) 
 /** The references of the findings a refuter was asked about. */
 export const refs = prompt => [...prompt.matchAll(/"ref": "([^"]+)"/g)].map(match => match[1])
 
-/** A rater that gives every finding in its prompt the same level. */
+/** A rater that gives every finding in its prompt the same level, and groups nothing. */
 export const rates = (level, reason = 'Anyone can reach it.') => ({ prompt }) => ({
-  ratings: refs(prompt).map(ref => ({ ref, level, reason })),
+  ratings: refs(prompt).map(ref => ({ ref, level, reason, hardening: false })), groups: [],
 })
+
+/**
+ * A rater that knows the findings by title: `levels` maps a title to its level, `hardening` lists
+ * titles, and `groups` lists arrays of titles. A title that no finding has is passed on as it is.
+ */
+export const ratesByTitle = (levels, { groups = [], hardening = [] } = {}) => ({ prompt }) => {
+  const known = claims(prompt)
+  const ref = title => known.find(claim => claim.title === title)?.ref ?? title
+  return {
+    ratings: known.filter(({ title }) => title in levels).map(claim => ({
+      ref: claim.ref, level: levels[claim.title], reason: `${claim.title} reason.`, hardening: hardening.includes(claim.title),
+    })),
+    groups: groups.map(titles => ({ refs: titles.map(ref), reason: `One change fixes ${titles.join(' and ')}.` })),
+  }
+}
 
 /** The findings in the prompt of a refuter or rater, as data. */
 export const claims = prompt => {

@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive`: it lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding and rates the severity of the rest. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill runs a `deep-dive`: it lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, rates the severity of the rest and groups those that one change fixes. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -28,7 +28,7 @@ claude plugin install security-skills@security-skills
 /security-assessment path/to/repo
 ```
 
-The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. They describe unfixed weaknesses, so check them before you commit them to a public repo. Secret values and local paths are removed from them by code, on a best effort basis.
+The full name is `/security-skills:security-assessment`. The assessment reports and recommends; it does not change your code. It writes its files to `docs/security/` in the assessed repo. `findings.json` holds every finding complete; `report.md` is a short overview that leads to the fixes. They describe unfixed weaknesses, so check them before you commit them to a public repo. Secret values and local paths are removed from them by code, on a best effort basis.
 
 The number of agents follows from the size of the repo and is shown before the workflow starts:
 
@@ -53,7 +53,7 @@ node --test tests/*.test.mjs
 
 This runs everything without a model or tokens, and needs only Node.js 20 or later and Python 3.9 or later. GitHub Actions runs it on every pull request, with Node.js 20 and Python 3.9. The tests run the real scripts and the real workflow script; `tests/harness.mjs` replaces only the agents, with scripted answers. They check the findings file and the report, not prompts or internals.
 
-A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`. `reports` answers for the first finder of resource exhaustion, `finders` for several finders by ID; the mapper and the rater have default answers:
+A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`. `reports` answers for the first finder of resource exhaustion, `finders` for several finders by ID; the mapper and the rater have default answers, and `ratesByTitle` rates and groups findings by title:
 
 ```js
 const run = await assess(t, {

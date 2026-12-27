@@ -50,6 +50,18 @@ _Avoid_: Chunk, batch
 An independent attempt to prove a reported weakness wrong before it reaches the report.
 _Avoid_: Voting, double check
 
+**Group**:
+Findings that share a root cause or that one change fixes, shown together in the report.
+_Avoid_: Cluster, merge, duplicate
+
+**Lead finding**:
+The worst finding of a group, which stands for it in the report.
+_Avoid_: Parent, main finding
+
+**Hardening advice**:
+A finding whose effect depends on a fact the repo does not show, without a concrete path to damage.
+_Avoid_: Best practice, false positive
+
 **Known finding**:
 A weakness recorded in an earlier assessment whose current state is rechecked.
 _Avoid_: Old finding, baseline

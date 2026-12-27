@@ -75,12 +75,14 @@ test('a refuter that fails leaves its findings unverified and is reported as a g
   }
 })
 
-test('a refuted finding stays in the findings file and is only counted in the report', async t => {
+test('a refuted finding stays complete in the findings file and is one line in the report', async t => {
   const run = await assess(t, { sample, agents: {
     finder: reports(quadraticRegex), refuter: rules('refuted', 'The caller cuts the text.'),
   } })
   assert.equal(run.findings.findings[0].status, 'refuted')
-  assert.doesNotMatch(run.report, /Quadratic regex on the comment text/)
+  assert.equal(run.findings.findings[0].cause, quadraticRegex.cause)
+  assert.match(run.report, /^- `F-\w+` Refuted, `comments\.py:7`: Quadratic regex on the comment text$/m)
+  assert.doesNotMatch(run.report, /^### /m)
   assert.match(run.report, /Refuted: 1/)
 })
 

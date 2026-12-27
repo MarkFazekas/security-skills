@@ -49,4 +49,4 @@ Done when the command prints the paths of both files.
 
 ## 4. Answer
 
-Give the number of findings by severity and status, the most important ones with file and line, the gaps and the perspectives that were not searched, and the paths of both files. Say that redaction of secrets is best effort before the user shares them. Call a finding confirmed only when its status is `confirmed`. Few or no findings is not proof of safety; say what was left unchecked.
+Give the number of findings and of groups, the findings by severity and status, the most important ones with file and line, the gaps and the perspectives that were not searched, and the paths of both files. Say that redaction of secrets is best effort before the user shares them. Call a finding confirmed only when its status is `confirmed`. Few or no findings is not proof of safety; say what was left unchecked.

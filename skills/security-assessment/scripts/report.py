@@ -24,7 +24,10 @@ STATUSES = {
     "needs-manual-check": "Needs manual check",
     "refuted": "Refuted",
 }
-SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low", "info": "Info", None: "Not rated"}
+# An unrated finding may be a serious one, so it stands before the low ones.
+SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", None: "Not rated", "low": "Low", "info": "Info"}
+MINOR = ("low", "info")
+TITLE = 200  # characters of a title in a line
 
 
 def render(data):
@@ -32,10 +35,30 @@ def render(data):
         raise ValueError(
             f"expected {FORMAT} version {VERSION}, got {data.get('format')} version {data.get('version')}"
         )
-    listed = [finding for finding in data["findings"] if finding["status"] != "refuted"]
-    levels, statuses = list(SEVERITIES), list(STATUSES)
-    listed.sort(key=lambda f: (
-        levels.index(level(f)), statuses.index(f["status"]), f["location"]["file"], f["location"]["line"], f["id"]))
+    ordered = sorted(data["findings"], key=lambda f: (*rank(f), f["location"]["file"], f["location"]["line"], f["id"]))
+    listed = [finding for finding in ordered if finding["status"] != "refuted"]
+    refuted = [finding for finding in ordered if finding["status"] == "refuted"]
+    by_id = {finding["id"]: finding for finding in ordered}
+    grouping = data.get("groups", [])  # files from before there were groups have none
+    groups = {group["lead"]: group for group in grouping}
+    under_lead = [other for group in grouping for other in group["others"]]
+    leads = [finding for finding in listed if finding["id"] not in under_lead]
+    if sorted([f["id"] for f in leads] + under_lead) != sorted(f["id"] for f in listed) \
+            or not {f["id"] for f in leads}.issuperset(groups):
+        raise ValueError("the groups in the findings file do not fit its findings")
+    advice = [finding for finding in leads if finding.get("hardening", False)]
+    minor = [finding for finding in leads if not finding.get("hardening", False) and level(finding) in MINOR]
+    main = [finding for finding in leads if not finding.get("hardening", False) and level(finding) not in MINOR]
+
+    def lines_of(findings):
+        lines = []
+        for finding in findings:
+            lines += [line_of(finding), *others_of(finding)]
+        return [*(lines or ["None."]), ""]
+
+    def others_of(finding):
+        return ["  " + line_of(by_id[other]) for other in groups.get(finding["id"], {"others": []})["others"]]
+
     by_status = Counter(finding["status"] for finding in data["findings"])
     by_level = Counter(level(finding) for finding in listed)
     lines = [
@@ -53,19 +76,38 @@ def render(data):
         f"- Mode: {plain(data['mode'])}",
         f"- Created: {plain(data['created'])}",
         *(f"- {name}: {by_status[status]}" for status, name in STATUSES.items()),
-        "- Severity of the findings below: "
+        f"- Open findings: {len(listed)}, in {len(leads)} groups; one change should fix a group, "
+        "and a finding on its own counts as one",
+        "- Severity of the open findings: "
         + ", ".join(f"{name} {by_level[key]}" for key, name in SEVERITIES.items() if key or by_level[key]),
         "",
         "## Findings",
         "",
-        "Ordered by severity, then by status. Refuted findings are only in the findings file.",
+        "Ordered by severity, then by status. `findings.json` holds every finding complete, also those with only a line "
+        "here, and adds scenario, evidence, refutation and the reason for the severity. "
+        "After a fix, verify every finding of its group.",
         "",
     ]
     statuses_by_id = {finding["id"]: finding["status"] for finding in data["findings"]}
     if not listed:
         lines += ["None. This does not prove that the code is safe; see the limits below.", ""]
-    for finding in listed:
-        lines += [*finding_section(finding, statuses_by_id), ""]
+    elif not main:
+        lines += ["None in full; see the lines below.", ""]
+    for finding in main:
+        others = groups.get(finding["id"])
+        lines += [
+            *finding_section(finding, statuses_by_id, others["others"] if others else []),
+            "- **Fixed by the same change:** " + (plain(others["reason"]) if others else "None"),
+            *others_of(finding),
+            "",
+        ]
+    lines += [
+        "## Hardening advice", "",
+        "Whether these matter depends on facts that the repo does not show; `uncertainty` names them.", "",
+        *lines_of(advice),
+        "## Low and info findings", "", *lines_of(minor),
+        "## Refuted findings", "", *lines_of(refuted),
+    ]
     return "\n".join([*lines, *limits(data)]) + "\n"
 
 
@@ -73,13 +115,26 @@ def level(finding):
     return finding["severity"]["level"] if finding["severity"] else None
 
 
-def finding_section(finding, statuses_by_id):
+def rank(finding):
+    """Orders findings from the one that matters most. A weakness comes before advice."""
+    return (finding.get("hardening", False), list(SEVERITIES).index(level(finding)), list(STATUSES).index(finding["status"]))
+
+
+def line_of(finding):
+    location, title = finding["location"], finding["title"]
+    severity = "" if finding["status"] == "refuted" else SEVERITIES[level(finding)] + ", "
+    return (f"- {code(finding['id'])} {severity}{STATUSES[finding['status']]}, "
+            f"{code(str(location['file']) + ':' + str(location['line']))}: "
+            + plain(title[:TITLE] + "..." * (len(title) > TITLE)))
+
+
+def finding_section(finding, statuses_by_id, others):
     location, evidence, refutation = finding["location"], finding["evidence"], finding["refutation"]
-    severity = finding["severity"]
     fields = [
         ("ID", code(finding["id"])),
-        ("Status", STATUSES[finding["status"]]),
-        ("Severity", f"{SEVERITIES[level(finding)]}: {plain(severity['reason'])}" if severity else "Not rated"),
+        ("Status", f"{STATUSES[finding['status']]} (evidence {plain(evidence['basis'])}, "
+                   f"refutation {plain(refutation['result'])})"),
+        ("Severity", SEVERITIES[level(finding)]),
         ("Confidence", plain(finding["confidence"])),
         ("Weakness", plain(f"{finding['cwe']} ({finding['kind']})")),
         ("Location", code(f"{location['file']}:{location['line']}")),
@@ -87,20 +142,12 @@ def finding_section(finding, statuses_by_id):
         ("Quoted code", "data from the assessed repo\n\n" + block(finding["quoted_code"])),
         ("Cause", plain(finding["cause"])),
         ("Exploit condition", plain(finding["exploit_condition"])),
-        ("Scenario", plain(finding["scenario"])),
-        ("Evidence", plain(f"({evidence['basis']}) {evidence['text']}")),
-        ("Refutation", plain(f"({refutation['result']}) {refutation['reason']}")),
         ("Fix", plain(finding["fix"])),
         ("Verify the fix", plain(finding["verification"])),
         ("Not certain", plain(finding["uncertainty"]) or "Nothing stated"),
-        ("Reported by", plain(", ".join(finding["reported_by"]))),
-        ("Also reported as", "; ".join(
-            f"{plain(other['title'])} ({plain(other['cwe'])}, "
-            f"{code(str(other['location']['file']) + ':' + str(other['location']['line']))}): {plain(other['cause'])}"
-            for other in finding["other_reports"]) or "Nothing else"),
         ("Related findings", ", ".join(
             code(other) + (" (refuted)" if statuses_by_id.get(other) == "refuted" else "")
-            for other in finding["related"]) or "None"),
+            for other in finding["related"] if other not in others) or "None"),
     ]
     return [f"### {plain(finding['title'])}", "", *(f"- **{name}:** {value}" for name, value in fields)]
 

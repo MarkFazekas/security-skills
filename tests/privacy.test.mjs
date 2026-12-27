@@ -39,7 +39,7 @@ test('secret values an agent repeats appear in no output file', async t => {
       'secrets-x': [],
     }),
     refuter: rules('confirmed', `The value ${tokens.anthropic} and "keyboard cat" are used.`),
-    rater: ({ prompt }) => ({ ratings: [...prompt.matchAll(/"ref": "(C\d+)"/g)].map(([, ref]) => ({ ref, level: 'high', reason: all })) }),
+    rater: ({ prompt }) => ({ ratings: [...prompt.matchAll(/"ref": "(C\d+)"/g)].map(([, ref]) => ({ ref, level: 'high', reason: all, hardening: false })), groups: [] }),
   } })
   const written = outputs(run)
   for (const value of [...Object.values(tokens), 'MIIEowIBAAKCAQEA7', 'q9fakefakefake', 'Tr0ub4dor&3', 's3cr3tpw',

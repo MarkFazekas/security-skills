@@ -1,7 +1,7 @@
 // Which reports become one finding, and how findings are rated and ordered.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { claims, finders, quadraticRegex, rates, refs, reports, rules } from './answers.mjs'
+import { claims, finders, quadraticRegex, rates, ratesByTitle, refs, reports, rules } from './answers.mjs'
 import { assess } from './harness.mjs'
 
 const files = { 'app.py': `import re
@@ -35,7 +35,6 @@ test('one weakness that several finders describe in their own way is one finding
   assert.equal(finding.kind, 'resource-exhaustion')
   assert.deepEqual(finding.reported_by, ['resource-exhaustion-1', 'resource-exhaustion-2'])
   assert.deepEqual(finding.other_reports.map(other => [other.title, other.cwe]), [['Slow regex', 'CWE-400']])
-  assert.match(run.report, /Also reported as:\*\* Slow regex \(CWE-400, `app\.py:7`\)/)
 })
 
 test('an inventory item is the place, also when finders name different lines of the statement', async t => {
@@ -150,10 +149,11 @@ test('one rater rates every open finding, and the report starts with the worst',
     refuter: ({ prompt }) => ({ verdicts: claims(prompt).map(({ ref, title }) => ({
       ref, reason: 'Seen.', verdict: { Wrong: 'refuted', 'Bad and proven': 'confirmed' }[title] ?? 'likely',
     })) }),
-    rater: ({ prompt }) => ({ ratings: claims(prompt).map(({ ref, title }) => ({ ref, level: levels[title], reason: `${title} reason.` })) }),
+    rater: ratesByTitle(levels),
   } })
   assert.equal(run.calls.filter(call => call.agent === 'rater').length, 1)
-  assert.deepEqual([...run.report.matchAll(/^### (.*)$/gm)].map(match => match[1]), ['Worst', 'Bad and proven', 'Bad', 'Minor'])
+  assert.deepEqual([...run.report.matchAll(/^### (.*)$/gm)].map(match => match[1]), ['Worst', 'Bad and proven', 'Bad'])
+  assert.match(run.report, /^- `F-\w+` Low, Likely, `app\.py:1`: Minor$/m)
   assert.match(run.report, /Critical 1, High 2, Medium 0, Low 1, Info 0$/m)
   const finding = title => run.findings.findings.find(f => f.title === title)
   assert.deepEqual(finding('Worst').severity, { level: 'critical', reason: 'Worst reason.' })
@@ -164,9 +164,9 @@ test('one rater rates every open finding, and the report starts with the worst',
 test('a rater that fails leaves findings unrated, and the report says so', async t => {
   const answers = {
     died: null,
-    malformed: { ratings: [{ ref: 'C1', level: 'terrible', reason: '' }] },
-    empty: { ratings: [] },
-    'contradicts itself': ({ prompt }) => ({ ratings: ['low', 'high'].map(level => ({ ref: refs(prompt)[0], level, reason: 'x' })) }),
+    malformed: { ratings: [{ ref: 'C1', level: 'terrible', reason: '', hardening: false }], groups: [] },
+    empty: { ratings: [], groups: [] },
+    'contradicts itself': ({ prompt }) => ({ ratings: ['low', 'high'].map(level => ({ ref: refs(prompt)[0], level, reason: 'x', hardening: false })), groups: [] }),
   }
   for (const [name, rater] of Object.entries(answers)) {
     await t.test(name, async t => {
@@ -174,7 +174,7 @@ test('a rater that fails leaves findings unrated, and the report says so', async
       assert.equal(only(run).severity, null)
       assert.equal(only(run).status, 'confirmed')
       assert.match(run.report, /\*\*Severity:\*\* Not rated/)
-      assert.match(run.report, /Not rated 1$/m)
+      assert.match(run.report, /Not rated 1,/)
       assert.match(run.report, /Gap in phase Severity/)
     })
   }

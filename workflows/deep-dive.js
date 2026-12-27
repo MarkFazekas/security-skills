@@ -1,11 +1,11 @@
 export const meta = {
   name: 'deep-dive',
-  description: 'Search a whole application for weaknesses, try to refute each one and rate its severity. Started by the security-assessment skill',
+  description: 'Search a whole application for weaknesses, try to refute each one, rate its severity and group what one change fixes. Started by the security-assessment skill',
   phases: [
     { title: 'Map', detail: 'permissions, data flows and trust boundaries' },
     { title: 'Find', detail: 'finders with seven perspectives, each with a share of the inventory' },
     { title: 'Refute', detail: 'separate agents try to prove the findings wrong' },
-    { title: 'Severity', detail: 'one agent rates all findings by fixed rules' },
+    { title: 'Severity', detail: 'one agent rates all findings by fixed rules and groups those with the same cause or fix' },
   ],
 }
 
@@ -119,6 +119,15 @@ const RATER_ANSWER = object({
       ref: text('Reference of the finding'),
       level: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'info'] },
       reason: text('One or two sentences: who can reach it, what they need, what the damage is'),
+      hardening: { type: 'boolean', description: 'true for advice that only matters if a fact outside the repo holds; false for a weakness with a concrete path' },
+    }),
+  },
+  groups: {
+    type: 'array',
+    description: 'Only findings that belong together; leave out a finding that stands alone',
+    items: object({
+      refs: { type: 'array', items: { type: 'string' }, description: 'References of two or more findings, the one whose fix covers the others first' },
+      reason: text('The shared cause, and the one change that fixes all of them'),
     }),
   },
 })
@@ -307,6 +316,7 @@ const findings = groups.flatMap(group => {
       status,
       refutation,
       severity: null,
+      hardening: false,
     }
   })
 })
@@ -325,33 +335,59 @@ for (const finding of findings) {
 
 phase('Severity')
 const open = findings.filter(finding => finding.status !== 'refuted')
+let sameFix = []
 if (open.length) {
   const answer = await ask('rater', 'rater', 'Severity', `Rate the severity of these ${open.length} findings about the repo at ${input.repo}.
 
-The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref".
+The rules are in ${input.references_dir}/severity.md. Read them first. Give one rating per "ref". Then group the findings that one change fixes.
 
 ${asData({
     map,
-    findings: open.map(({ ref, title, cwe, file, line, cause, exploit_condition, scenario, evidence, uncertainty, status, refutation }) =>
-      ({ ref, title, cwe, file, line, cause, exploit_condition, scenario, evidence, uncertainty, status, refutation: refutation.reason })),
+    findings: open.map(({ ref, title, cwe, file, line, symbol, cause, exploit_condition, scenario, evidence, fix, uncertainty, status, refutation }) =>
+      ({ ref, title, cwe, file, line, symbol, cause, exploit_condition, scenario, evidence, fix, uncertainty, status, refutation: refutation.reason })),
   })}`, RATER_ANSWER)
   for (const finding of open) {
     const own = (answer?.ratings ?? []).filter(rating => rating.ref === finding.ref)
     if (new Set(own.map(rating => rating.level)).size === 1) {
       finding.severity = { level: own[0].level, reason: own[0].reason }
+      finding.hardening = own.every(rating => rating.hardening) && canBeHardening(finding)
     }
   }
   const unrated = open.filter(finding => !finding.severity).length
   if (answer && unrated) gaps.push({ phase: 'Severity', detail: `rater gave no clear rating for ${unrated} of ${open.length} findings` })
+  sameFix = usableGroups(answer)
+}
+
+// Advice depends on a fact nobody could see. A finding that was followed to its effect, was never
+// checked, or would do serious harm stays a weakness, whatever the rater calls it.
+function canBeHardening({ status, refutation, severity }) {
+  return status !== 'confirmed' && refutation.result !== 'unverified' && !['critical', 'high'].includes(severity.level)
+}
+
+// A group only changes where the report shows a finding. One that names a finding twice, or one
+// that is not open, is a mistake, and its findings stay on their own.
+function usableGroups(answer) {
+  if (!answer) {
+    if (open.length > 1) gaps.push({ phase: 'Severity', detail: `${open.length} findings are not grouped, because the rater gave no usable answer` })
+    return []
+  }
+  const proposed = answer.groups.map(({ refs, reason }) => ({ refs: [...new Set(refs)], reason })).filter(({ refs }) => refs.length > 1)
+  const named = proposed.flatMap(({ refs }) => refs)
+  const valid = ref => open.some(finding => finding.ref === ref) && named.indexOf(ref) === named.lastIndexOf(ref)
+  const usable = proposed.filter(({ refs }) => refs.every(valid))
+  const invalid = proposed.length - usable.length
+  if (invalid) gaps.push({ phase: 'Severity', detail: `the findings of ${invalid} of ${proposed.length} groups are not grouped, because the groups were contradictory or named unknown findings` })
+  return usable
 }
 
 return {
-  version: 2,
+  version: 3,
   mode: 'deep-dive',
   repo: input.repo,
   map,
   finders: searches.map(({ id, perspective, completed, checked }) => ({ id, perspective, completed, checked })),
   finding_count: findings.length,
   findings,
+  groups: sameFix,
   gaps,
 }

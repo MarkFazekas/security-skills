@@ -27,7 +27,7 @@ import report
 import shares
 
 ARGUMENTS_VERSION = 3
-RESULT_VERSION = 2
+RESULT_VERSION = 3
 SKILL = Path(__file__).resolve().parent.parent
 PLUGIN = SKILL.parent.parent
 
@@ -36,7 +36,7 @@ CLAIM_FIELDS = (
     "fix", "verification", "uncertainty", "confidence",
 )
 # Values that the workflow makes or that come from a fixed list. Only free text can hold a secret.
-FIXED_FIELDS = {"mode", "id", "ref", "related", "reported_by", "kind", "status", "result", "level", "confidence",
+FIXED_FIELDS = {"mode", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
                 "evidence_basis", "perspective", "phase"}
 
 
@@ -99,6 +99,7 @@ def finish(run_dir, result_file=None):
     ran = {finder["id"] for finder in result["finders"]}
     lost = [{"phase": "Find", "detail": f"{finder['id']} is missing from the result"}
             for finder in assigned if finder["id"] not in ran]
+    built, ids = build_findings(result["findings"], repo, listed["items"])
     findings = {
         "format": report.FORMAT,
         "version": report.VERSION,
@@ -107,7 +108,8 @@ def finish(run_dir, result_file=None):
         "redaction_note": "Secret values are taken out on a best effort basis. Check this file before sharing it.",
         "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "mode": result["mode"],
-        "findings": build_findings(result["findings"], repo, listed["items"]),
+        "findings": built,
+        "groups": build_groups(result["groups"], built, ids),
         "map": result["map"],
         "coverage": build_coverage(result["finders"], assigned, listed),
         "gaps": result["gaps"] + lost,
@@ -208,6 +210,7 @@ def source_lines(repo, file):
 
 
 def build_findings(reported, repo, items):
+    """The findings, and the ID that each reference of the workflow got."""
     lines_of_items = {item["id"]: (item["file"], item["line"]) for item in items}
     cleaner = cleaner_for(repo)
     seen, ids = Counter(), {}
@@ -216,11 +219,12 @@ def build_findings(reported, repo, items):
         seen[key] += 1
         digest = hashlib.sha256(f"{key}{seen[key]}".encode()).hexdigest()[:10]
         ids[finding["ref"]] = f"F-{digest}"
-    return [{
+    built = [{
         "id": ids[finding["ref"]],
         **claim_fields(finding),
         "status": finding["status"],
         "severity": finding["severity"],
+        "hardening": finding["hardening"],
         "refutation": finding["refutation"],
         "reported_by": finding["reported_by"],
         "other_reports": [{"reported_by": other["reported_by"], **claim_fields(other)}
@@ -229,6 +233,17 @@ def build_findings(reported, repo, items):
         "asvs": [],
         "accepted_decision": None,
     } for finding in reported]
+    return built, ids
+
+
+def build_groups(proposed, findings, ids):
+    """The worst finding leads its group, so that the report shows it in full. In a tie the rater's order counts."""
+    by_id = {finding["id"]: finding for finding in findings}
+    groups = []
+    for group in proposed:
+        lead, *others = sorted((by_id[ids[ref]] for ref in group["refs"]), key=report.rank)
+        groups.append({"lead": lead["id"], "others": [other["id"] for other in others], "reason": group["reason"]})
+    return groups
 
 
 def claim_fields(claim):

@@ -18,7 +18,9 @@ Test and sample code comes last in your share. A weakness there counts when it r
 For every weakness:
 
 - Report it even when you are unsure, and say so in `confidence` and `uncertainty`. A separate agent tries to refute it later.
-- Report two weaknesses at the same place as two findings when they need two fixes.
+- Report one finding per cause. Several effects of one cause that the same change removes belong in one `scenario`. Two weaknesses at the same place that need two fixes are two findings.
+- Put your effort into your own perspective; other finders cover the rest. When you come across a weakness outside it, still report it, without searching further there.
+- Keep each text to one to three short sentences that add something new.
 - Make it stand on its own. The reader is usually an AI agent that fixes it without seeing your search: exact file (from the root of the repo), line and symbol, code copied exactly, the cause, and a fix that names what to change.
 - `evidence_basis` is `read`: you read code and do not run it. A calculation is an estimate; call it one.
 - Replace secret values with `[redacted]` everywhere.
