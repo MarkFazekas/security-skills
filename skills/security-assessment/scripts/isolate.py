@@ -9,6 +9,10 @@ reach. This is no sandbox against hostile code: the program can still read what 
 read, and reach services such as Docker through their socket files. What did not work is
 reported on the file descriptor `report` before the program starts, never assumed. Without
 the parts that `needs` names, the program does not start.
+
+A system can allow the namespaces and refuse what follows, as Ubuntu does through AppArmor. A
+process caught between the two has no user, no localhost and fewer rights than the report would
+say. So a child tries everything first, and this process only repeats what worked there.
 """
 import ctypes
 import fcntl
@@ -29,40 +33,79 @@ PARENT_DEATH_SIGNAL = 1
 
 def isolate(work, network):
     """Returns { network, files, processes, problem }; each of the first three is true when it is cut off."""
-    got = {"network": False, "files": False, "processes": False, "problem": None}
+    nothing = {"network": False, "files": False, "processes": False, "problem": None}
     if sys.platform != "linux":
-        return {**got, "problem": f"not possible on {sys.platform}"}
+        return {**nothing, "problem": f"not possible on {sys.platform}"}
+    problem = None
+    for files in (True, False):
+        tried = attempt(work, network, files)
+        problem = problem or tried
+        if not tried:
+            enter(work, network, files)
+            return {"network": not network, "files": files, "processes": True, "problem": problem}
+    return {**nothing, "problem": problem + reason()}
+
+
+def reason():
+    """What is known to refuse this, for the user who has to decide."""
+    try:
+        with open("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") as file:
+            if file.read().strip() == "1":
+                return "; this system restricts user namespaces through AppArmor, which is the default of Ubuntu"
+    except OSError:
+        pass
+    return "; this system does not allow it to ordinary users"
+
+
+def attempt(work, network, files):
+    """Enters the namespaces in a child that ends at once. Returns what was refused, or None."""
+    reading, writing = os.pipe()
+    child = os.fork()
+    if not child:
+        try:
+            enter(work, network, files)
+            os.write(writing, b"ok")
+        except (OSError, AttributeError) as error:
+            os.write(writing, str(error).encode())
+        finally:
+            os._exit(0)
+    os.close(writing)
+    with os.fdopen(reading, "rb") as answer:
+        text = answer.read().decode("utf-8", "replace")
+    os.waitpid(child, 0)
+    return None if text == "ok" else text or "the attempt ended early"
+
+
+def enter(work, network, files):
+    """Moves this process into its namespaces, or raises an error halfway."""
     libc = ctypes.CDLL(None, use_errno=True)
 
     def check(result, step):
         if result != 0:
             raise OSError(f"{step}: {os.strerror(ctypes.get_errno())}")
 
-    try:
-        user, group = os.getuid(), os.getgid()
-        check(libc.unshare(NEW_USER | NEW_FILES | NEW_PROCESSES | (0 if network else NEW_NETWORK)), "namespaces")
-        for name, text in (("setgroups", "deny"), ("uid_map", f"{user} {user} 1"), ("gid_map", f"{group} {group} 1")):
-            with open(f"/proc/self/{name}", "w") as file:
-                file.write(text)
-        got["network"], got["processes"] = not network, True
-        if not network:
-            with socket.socket() as any_socket:
-                fcntl.ioctl(any_socket, SET_FLAGS, struct.pack("16sh22x", b"lo", UP | RUNNING))
+    user, group = os.getuid(), os.getgid()
+    flags = NEW_USER | NEW_PROCESSES | (0 if network else NEW_NETWORK) | (NEW_FILES if files else 0)
+    check(libc.unshare(flags), "namespaces")
+    for name, text in (("setgroups", "deny"), ("uid_map", f"{user} {user} 1"), ("gid_map", f"{group} {group} 1")):
+        with open(f"/proc/self/{name}", "w") as file:
+            file.write(text)
+    if not network:
+        with socket.socket() as any_socket:
+            fcntl.ioctl(any_socket, SET_FLAGS, struct.pack("16sh22x", b"lo", UP | RUNNING))
+    if not files:
+        return
 
-        def set_attribute(path, flags, on, off):
-            attributes = struct.pack("QQQQ", on, off, 0, 0)
-            check(libc.syscall(MOUNT_SETATTR, -100, path, flags, attributes, len(attributes)), "read-only files")
+    def set_attribute(path, flags, on, off):
+        attributes = struct.pack("QQQQ", on, off, 0, 0)
+        check(libc.syscall(MOUNT_SETATTR, -100, path, flags, attributes, len(attributes)), "read-only files")
 
-        libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_char_p]
-        folder = os.fsencode(work)
-        check(libc.mount(b"none", b"/", None, RECURSIVE | PRIVATE, None), "own view of files")
-        check(libc.mount(folder, folder, None, BIND, None), "writable copy")
-        set_attribute(b"/", AT_RECURSIVE, READ_ONLY, 0)
-        set_attribute(folder, 0, 0, READ_ONLY)
-        got["files"] = True
-    except (OSError, AttributeError) as error:
-        got["problem"] = str(error)
-    return got
+    libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_char_p]
+    folder = os.fsencode(work)
+    check(libc.mount(b"none", b"/", None, RECURSIVE | PRIVATE, None), "own view of files")
+    check(libc.mount(folder, folder, None, BIND, None), "writable copy")
+    set_attribute(b"/", AT_RECURSIVE, READ_ONLY, 0)
+    set_attribute(folder, 0, 0, READ_ONLY)
 
 
 def limit(kind, amount):

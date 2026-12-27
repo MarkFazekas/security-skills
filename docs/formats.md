@@ -269,7 +269,7 @@ A probe is a small script that one agent, the prober, writes to measure a findin
 
 **Limits.** 30 seconds (at most 120), 1 GB of memory for each process, 100 MB for a file, 3 runs for a finding and 24 in all. The script gets none of the user's environment variables.
 
-**What is cut off.** On Linux, `isolate.py` uses user namespaces, when the system allows them: no network but an own localhost, every file read-only except the temporary folder, and no access to other processes. On other systems, and in many containers, this is not possible. `prepare` then refuses probes until the user accepts `--probes open-network`; the prober is told to stay on localhost, and nothing enforces it. Fetching packages always uses the network.
+**What is cut off.** On Linux, `isolate.py` uses user namespaces, when the system allows them: no network but an own localhost, every file read-only except the temporary folder, and no access to other processes. On other systems, in many containers, and on Ubuntu 23.10 and later with its default settings, this is not possible. A child process tries it first, so a system that refuses halfway counts as one that cannot, and the script then runs like any other program of the user. `prepare` then refuses probes until the user accepts `--probes open-network`; the prober is told to stay on localhost, and nothing enforces it. Fetching packages always uses the network.
 
 **What is not.** This is no sandbox for hostile code. A script, and the code of the repo that it calls, can read every file the user can read, and reach services through their socket files, such as Docker. Hostile code could also print a verdict itself. For a repo that is not trusted, run the whole assessment in a container or virtual machine.
 

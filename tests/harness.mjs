@@ -1,5 +1,6 @@
 // Runs a whole assessment without a model: the real scripts and the real workflow
 // script, with scripted answers in place of the agents. See "Tests" in the README.
+import { AssertionError } from 'node:assert'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,9 +23,11 @@ const SCHEMA_LIMIT = 4096 // characters; auto mode refuses to start an agent wit
 const PYTHON = execFileSync('python3', ['-E', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim()
 const command = (name, args) => [PYTHON, ['-E', '-X', `pycache_prefix=${COMPILED}`, join(SCRIPTS, name), ...args]]
 
-/** Runs one of the skill's scripts. Throws with its error output when it fails. */
-export function script(name, args, { cwd, env, input } = {}) {
-  const run = spawnSync(...command(name, args), {
+/** Runs one of the skill's scripts, with the command `through` in front of it. Throws with its error output when it fails. */
+export function script(name, args, { cwd, env, input, through = [] } = {}) {
+  const [program, options] = command(name, args)
+  const [first, ...rest] = [...through, program, ...options]
+  const run = spawnSync(first, rest, {
     cwd, env: { ...process.env, PATH: PROGRAMS, ...env }, input, encoding: 'utf8',
   })
   if (run.error) throw run.error
@@ -95,7 +98,7 @@ export function makeRepo(t, { sample, files = {} }) {
  * function of { prompt, label, inventory, share, known, call }, where `share` holds the items of the
  * share files that a finder's prompt names, `known` the findings of the file that the prompt of a
  * known-finding checker names, and `call` counts that agent's calls from 0. null
- * stands for an agent that died; a thrown error for a failed call. The mapper and the rater
+ * stands for an agent that died; a thrown Error for a failed call, while a failed assertion fails the test. The mapper and the rater
  * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
  * `separate` starts Python for each script, like a user does.
  * `env` adds environment variables, such as a PATH with fake scanners (tests/programs.mjs).
@@ -106,7 +109,9 @@ export async function assess(t, { repo = null, sample, files, agents, options = 
   const args = JSON.parse(await run('assessment.py', ['prepare', repo, '--approved-agents', '99', ...options], { cwd: repo, env }))
   const inventory = readJson(join(args.run_dir, 'inventory.json'))
   const calls = []
-  const result = await runWorkflow('deep-dive', args, fakeAgent({ ...DEFAULTS, ...agents }, inventory, calls))
+  const mistakes = []
+  const result = await runWorkflow('deep-dive', args, fakeAgent({ ...DEFAULTS, ...agents }, inventory, calls, mistakes))
+  if (mistakes.length) throw mistakes[0]
   // The Workflow tool leaves the result in a file of its own.
   const resultFile = join(makeRepo(t, {}), 'output.json')
   writeFileSync(resultFile, JSON.stringify({ result }))
@@ -118,7 +123,7 @@ export async function assess(t, { repo = null, sample, files, agents, options = 
   }
 }
 
-function fakeAgent(answers, inventory, calls) {
+function fakeAgent(answers, inventory, calls, mistakes) {
   return async (prompt, opts = {}) => {
     const [plugin, name] = (opts.agentType ?? '').split(':')
     if (plugin !== PLUGIN || !existsSync(join(ROOT, 'agents', `${name}.md`))) {
@@ -128,9 +133,14 @@ function fakeAgent(answers, inventory, calls) {
     if (!(name in answers)) throw new Error(`the test has no answer for agent: ${name}`)
     const call = calls.filter(c => c.agent === name).length
     calls.push({ agent: name, label: opts.label, prompt })
-    const answer = typeof answers[name] === 'function'
-      ? await answers[name]({ prompt, label: opts.label, inventory, share: shareIn(prompt), known: knownIn(prompt), call })
-      : answers[name]
+    let answer = answers[name]
+    try {
+      if (typeof answer === 'function') answer = await answer({ prompt, label: opts.label, inventory, share: shareIn(prompt), known: knownIn(prompt), call })
+    } catch (error) {
+      // The workflow carries on after a failed agent, so a failed check in an answer would go unnoticed.
+      if (error instanceof AssertionError || error instanceof TypeError) mistakes.push(error)
+      throw error
+    }
     if (answer === null) return null
     const problem = mismatch(answer, opts.schema, 'answer')
     if (problem) throw new Error(`${name} gave up after invalid output: ${problem}`)
