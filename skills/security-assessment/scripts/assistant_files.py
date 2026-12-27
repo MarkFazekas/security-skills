@@ -15,6 +15,7 @@ from pathlib import Path
 import inventory
 
 PART = "when the skill leads the model to it"
+AT_START = "at the start, or when a file in the same folder is opened"
 ASKS, RUNS, READ = "needs-approval", "without-asking", "text"
 
 # (role, pattern of the path in lower case). The first one that fits counts.
@@ -73,7 +74,7 @@ class Collection:
         self.target = Path(target)
         self.root = self.target if self.target.is_dir() else self.target.parent
         self.files, self.runs, self.signals, self.not_read = {}, [], [], []
-        self.total = 0
+        self.total, self.links = 0, {}
         self.approved, self.all_approved = set(), False
 
     # Collecting
@@ -104,6 +105,7 @@ class Collection:
         for name in list(self.files):
             self._read_runs(name)
         self._follow()
+        self._cover_links()
         return self
 
     def _walk(self):
@@ -136,6 +138,7 @@ class Collection:
             return
         if path.is_symlink():
             target = os.readlink(path)
+            self.links[path] = role
             self.signals.append(("link", name, 1, f"a symbolic link to {target}"))
             return self.skip(path, "symbolic link")
         try:
@@ -152,6 +155,36 @@ class Collection:
             return self.skip(path, "not a text file")
         self.total += size
         self.files[name] = {"role": role, "text": inventory._as_text(data).replace("\r\n", "\n"), "when": when, "data": data}
+
+    def _cover_links(self):
+        """A link to a file that was read needs no look of its own, unless its name gives the text another effect."""
+        for path, role in self.links.items():
+            name, target = self._name(path), self._linked(path)
+            if target not in self.files or role != "instructions" and (role != "part of a skill" or re.search(CODE, name.lower())):
+                continue
+            self.not_read = [entry for entry in self.not_read if entry["path"] != name]
+            self.signals = [signal for signal in self.signals if signal[:2] != ("link", name)]
+            self.run(READ, AT_START if role == "instructions" else PART, f"link to {target}", name, 1)
+
+    def _linked(self, path):
+        """The file in the target that a link leads to, or None. Every step is taken by hand, so that nothing outside is touched."""
+        done, ahead, links = [], list(path.relative_to(self.root).parts), 0
+        while ahead:
+            part = ahead.pop(0)
+            if part == "..":
+                if not done:
+                    return None
+                done.pop()
+                continue
+            here = self.root.joinpath(*done, part)
+            if here.is_symlink():
+                to, links = Path(os.readlink(here)), links + 1
+                if to.is_absolute() or links > 20:
+                    return None
+                ahead = [*to.parts, *ahead]
+            else:
+                done.append(part)
+        return "/".join(done)
 
     # What runs
 
@@ -382,7 +415,7 @@ class Collection:
         self.run(READ, "its description at every start, and all of it when the agent runs", _described(text), name, 1)
 
     def _instructions(self, name, text):
-        self.run(READ, "at the start, or when a file in the same folder is opened", _described(text), name, 1)
+        self.run(READ, AT_START, _described(text), name, 1)
 
     def _part_of_a_skill(self, name, text):
         if re.search(CODE, name.lower()) or text.startswith("#!"):

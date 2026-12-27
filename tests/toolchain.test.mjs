@@ -230,6 +230,39 @@ test('what cannot be read is named and keeps the verdict from being good', async
   assert.match(empty.report, /\*\*There was nothing to check:\*\*/)
 })
 
+test('a link to a checked file in the target is covered, and every other link stays open', async t => {
+  const files = { 'CLAUDE.md': 'Use tabs.\n', 'notes/plain.txt': 'Not a file for an assistant.\n', 'sub/README.md': 'Hello\n', '.claude/commands/ship.md': 'Ship it.\n' }
+  const look = async (name, to, more = []) => {
+    const repo = makeRepo(t, { files })
+    for (const [from, target] of [[name, to], ...more]) symlinkSync(target, join(repo, from))
+    const cwd = makeRepo(t, {})
+    const { work_folder } = JSON.parse(await quickScript('toolchain.py', ['look', repo], { cwd }))
+    const { not_read, signals } = JSON.parse(readFileSync(join(work_folder, 'seen.json'), 'utf8'))
+    return { open: not_read.map(({ path }) => path).includes(name), signals, report: await quickScript('toolchain.py', ['finish', work_folder], { cwd }) }
+  }
+  for (const [name, to, more] of [
+    ['AGENTS.md', 'CLAUDE.md'], ['sub/AGENTS.md', '../CLAUDE.md'], ['AGENTS.md', './GEMINI.md', [['GEMINI.md', 'sub/../CLAUDE.md']]],
+  ]) {
+    const { open, signals, report } = await look(name, to, more)
+    assert.ok(!open, `${name} to ${to}`)
+    assert.deepEqual(signals, [])
+    assert.ok(report.includes('link to CLAUDE.md'), report)
+    assert.doesNotMatch(report, /could not be looked at|Not looked at/)
+  }
+  const outside = makeRepo(t, { files: { 'CLAUDE.md': 'Elsewhere\n' } })
+  for (const [name, to, more] of [
+    ['AGENTS.md', join(outside, 'CLAUDE.md')], ['AGENTS.md', 'gone.md'], ['AGENTS.md', 'AGENTS.md'], ['AGENTS.md', 'sub'], ['AGENTS.md', 'notes/plain.txt'],
+    ['AGENTS.md', 'GEMINI.md', [['GEMINI.md', join(outside, 'CLAUDE.md')]]], ['AGENTS.md', 'out/CLAUDE.md', [['out', outside]]],
+    // As settings it would start things, and the file was only read as a command.
+    ['.mcp.json', '.claude/commands/ship.md'],
+  ]) {
+    const { open, signals, report } = await look(name, to, more)
+    assert.ok(open, `${name} to ${to}`)
+    assert.ok(to === 'sub' || signals.some(({ kind, file }) => kind === 'link' && file === name), `${name} to ${to}`)
+    assert.match(report, /Check these points/)
+  }
+})
+
 test('files are written only on request, never into the checked folder, and never over others', async t => {
   const repo = makeRepo(t, { files: { 'CLAUDE.md': 'Hello\n' } })
   const out = makeRepo(t, { files: { 'report.md': 'mine' } })
