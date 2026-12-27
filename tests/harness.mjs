@@ -1,11 +1,11 @@
 // Runs a whole assessment without a model: the real scripts and the real workflow
 // script, with scripted answers in place of the agents. See "Tests" in the README.
-import { execFile, spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import vm from 'node:vm'
 import { DEFAULTS } from './answers.mjs'
 
@@ -28,9 +28,45 @@ export function script(name, args, { cwd, env } = {}) {
   return run.stdout
 }
 
-/** The same without blocking, so that tests with `concurrency` can run side by side. */
-const scriptAside = async (name, args, cwd) =>
-  (await promisify(execFile)(...command(name, args), { cwd, encoding: 'utf8', maxBuffer: 50_000_000 })).stdout
+/**
+ * The same without starting Python again: one process for each test file has the scripts loaded and
+ * forks for every call. It takes one call at a time, so that the tests do not overload the machine.
+ */
+export function quickScript(name, args, { cwd = ROOT } = {}) {
+  const call = queue.then(async () => {
+    server ??= startServer()
+    const answer = await server.ask({ name: name.replace(/\.py$/, ''), args, cwd })
+    if (answer.status !== 0) throw new Error(`${name} exited with ${answer.status}: ${answer.stderr}`)
+    return answer.stdout
+  })
+  queue = call.catch(() => {})
+  return call
+}
+let queue = Promise.resolve()
+let server = null
+
+function startServer() {
+  const child = spawn('python3', ['-E', '-X', `pycache_prefix=${COMPILED}`, join(ROOT, 'tests/scripts.py'), SCRIPTS], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const lines = createInterface({ input: child.stdout })
+  // It ends with its input. Between calls it must not keep the tests from ending.
+  const hold = on => [child, child.stdin, child.stdout].forEach(handle => on ? handle.ref() : handle.unref())
+  hold(false)
+  return {
+    ask: request => new Promise((resolve, reject) => {
+      hold(true)
+      const ended = () => reject(new Error('tests/scripts.py stopped'))
+      child.once('exit', ended)
+      lines.once('line', line => {
+        child.off('exit', ended)
+        hold(false)
+        resolve(JSON.parse(line))
+      })
+      child.stdin.write(`${JSON.stringify(request)}\n`)
+    }),
+  }
+}
 
 /** Makes a disposable repo from a folder in tests/samples, inline files, or both. */
 export function makeRepo(t, { sample, files = {} }) {
@@ -54,17 +90,19 @@ export function makeRepo(t, { sample, files = {} }) {
  * known-finding checker names, and `call` counts that agent's calls from 0. null
  * stands for an agent that died; a thrown error for a failed call. The mapper and the rater
  * have an ordinary answer by default (DEFAULTS in answers.mjs). `options` are extra arguments of prepare.
+ * `separate` starts Python for each script, like a user does.
  */
-export async function assess(t, { repo = null, sample, files, agents, options = [] }) {
+export async function assess(t, { repo = null, sample, files, agents, options = [], separate = false }) {
+  const run = separate ? script : quickScript
   repo ??= makeRepo(t, { sample, files })
-  const args = JSON.parse(await scriptAside('assessment.py', ['prepare', repo, ...options], repo))
+  const args = JSON.parse(await run('assessment.py', ['prepare', repo, ...options], { cwd: repo }))
   const inventory = readJson(join(args.run_dir, 'inventory.json'))
   const calls = []
   const result = await runWorkflow('deep-dive', args, fakeAgent({ ...DEFAULTS, ...agents }, inventory, calls))
   // The Workflow tool leaves the result in a file of its own.
   const resultFile = join(makeRepo(t, {}), 'output.json')
   writeFileSync(resultFile, JSON.stringify({ result }))
-  await scriptAside('assessment.py', ['finish', args.run_dir, resultFile], repo)
+  await run('assessment.py', ['finish', args.run_dir, resultFile], { cwd: repo })
   return {
     repo, runDir: args.run_dir, resultFile, args, inventory, calls,
     findings: readJson(join(args.run_dir, 'findings.json')),

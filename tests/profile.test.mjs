@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { claims, finders, quadraticRegex, ratesByTitle, reports, rules } from './answers.mjs'
-import { assess, makeRepo, ROOT, script } from './harness.mjs'
+import { assess, makeRepo, quickScript, ROOT, script } from './harness.mjs'
 
 const PROFILE = '.security/profile.json'
 const app = { 'app.py': '# 1\n# 2\n# 3\n# 4\n' }
@@ -65,7 +65,7 @@ test('an invalid profile stops the assessment with a clear message, unless it is
   }
   for (const [name, [text, message]] of Object.entries(cases)) {
     const repo = makeRepo(t, { files: { ...app, [PROFILE]: text } })
-    assert.throws(() => script('assessment.py', ['prepare', repo]), error => {
+    await assert.rejects(quickScript('assessment.py', ['prepare', repo]), error => {
       assert.match(error.message, message, name)
       assert.match(error.message, /profile\.json.*--ignore-profile/s, name)
       assert.doesNotMatch(error.message, /Traceback/, name)

@@ -8,7 +8,7 @@ import { assess, makeRepo, readJson, script } from './harness.mjs'
 const sample = 'quadratic-regex'
 
 test('a reported weakness reaches refutation, the findings file and the report', async t => {
-  const run = await assess(t, { sample, agents: {
+  const run = await assess(t, { sample, separate: true, agents: {
     finder: reports(quadraticRegex),
     refuter: rules('confirmed', 'No length limit on the way to the regex.'),
   } })

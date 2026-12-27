@@ -69,7 +69,7 @@ The formats of the findings file and the other files are described in [docs/form
 node --test tests/*.test.mjs
 ```
 
-This runs everything without a model or tokens, and needs only Node.js 20 or later and Python 3.9 or later. GitHub Actions runs it on every pull request, with Node.js 20 and Python 3.9. The tests run the real scripts and the real workflow script; `tests/harness.mjs` replaces only the agents, with scripted answers. They check the findings file and the report, not prompts or internals.
+This runs everything without a model or tokens, and needs only Node.js 20 or later and Python 3.9 or later. GitHub Actions runs it on every pull request, with Node.js 20 and Python 3.9. The tests run the real scripts and the real workflow script; `tests/harness.mjs` replaces only the agents, with scripted answers, and `tests/scripts.py` keeps Python loaded between calls to save time. They check the findings file and the report, not prompts or internals.
 
 A new test calls `assess()` with a sample repo and an answer for each agent, then checks `findings` and `report`. `reports` answers for the first finder of resource exhaustion, `finders` for several finders by ID, those of the gap search (`injection-gap-1`) included; the mapper, the rater and the known-finding checker have default answers, and `ratesByTitle` rates and groups findings by title:
 

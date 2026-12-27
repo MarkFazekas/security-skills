@@ -230,8 +230,9 @@ class Reader:
         """Returns the items as (kind, line, text), and what went wrong or None."""
         if not self.process:
             # Started by path: "-c" or "-m" would import modules from the current folder.
+            compiled = ["-X", f"pycache_prefix={sys.pycache_prefix}"] if sys.pycache_prefix else []
             self.process = subprocess.Popen(
-                [sys.executable, "-E", "-B", __file__, "--read-files"],
+                [sys.executable, "-E", "-B", *compiled, __file__, "--read-files"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 text=True, encoding="ascii",
             )
