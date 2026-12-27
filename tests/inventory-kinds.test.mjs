@@ -243,8 +243,8 @@ test('files that are an item as a whole', t => {
     docker: ['Dockerfile', 'api/Dockerfile.dev', 'docker-compose.yml'],
     'dependency-manifest': ['package.json', 'web/package-lock.json', 'pyproject.toml', 'requirements-dev.txt', 'go.mod'],
     skill: ['.claude/skills/deploy/SKILL.md', '.claude/commands/ship.md'],
-    hook: ['.claude/settings.json', 'hooks/hooks.json', '.husky/pre-commit'],
-    'mcp-config': ['.mcp.json', '.cursor/mcp.json'],
+    hook: ['.claude/settings.json', 'hooks/hooks.json', '.husky/pre-commit', '.cursor/hooks.json', '.github/hooks/log.json', '.vscode/tasks.json'],
+    'mcp-config': ['.mcp.json', '.cursor/mcp.json', '.gemini/settings.json', '.codex/config.toml'],
     'prompt-file': ['app/prompts/support.md', 'bot/system_prompt.txt', 'x/summary.prompty', 'crew/config/agents.yaml'],
     'instruction-file': ['.github/prompts/review.prompt.md', 'CLAUDE.md', 'api/AGENTS.md', '.cursor/rules/style.mdc', '.github/copilot-instructions.md'],
   }

@@ -15,7 +15,7 @@ import tempfile
 
 def main():
     sys.path[0] = sys.argv[1]
-    scripts = {name: importlib.import_module(name) for name in ("assessment", "inventory", "report")}
+    scripts = {name: importlib.import_module(name) for name in ("assessment", "inventory", "report", "toolchain")}
     for line in sys.stdin:
         request = json.loads(line)
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:

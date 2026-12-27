@@ -32,6 +32,8 @@ RECHECKS = {"open": "Still open", "changed": "Changed", "not-checked": "Could no
 SEVERITIES = {"critical": "Critical", "high": "High", "medium": "Medium", None: "Not rated", "low": "Low", "info": "Info"}
 MINOR = ("low", "info")
 TITLE = 200  # characters of a title in a line
+PART_OF_A_SKILL = "when the skill leads the model to it"  # as assistant_files.py writes it
+SHOWN_STARTS = 40  # entries of one kind in a toolchain check
 SHORT_TITLE = 80  # where the finding is described above
 SHOWN_OUTPUT = 1_000  # characters of the output of a probe
 
@@ -41,6 +43,8 @@ def render(data):
         raise ValueError(
             f"expected {FORMAT} version {VERSION}, got {data.get('format')} version {data.get('version')}"
         )
+    if data["mode"] == "toolchain":
+        return render_toolchain(data)
     ordered = sorted(data["findings"], key=lambda f: (*rank(f), f["location"]["file"], f["location"]["line"], f["id"]))
     accepted = [finding for finding in ordered if finding["accepted_decision"]]
     listed = [finding for finding in ordered if finding["status"] not in CLOSED and not finding["accepted_decision"]]
@@ -135,6 +139,74 @@ def render(data):
         "## Refuted findings", "", *lines_of(refuted),
     ]
     return "\n".join([*lines, *limits(data)]) + "\n"
+
+
+VERDICTS = {
+    "do-not-trust": "Do not trust it", "check-first": "Check these points before you use it",
+    "nothing-found": "Nothing found that speaks against it", "nothing-to-check": "There was nothing to check",
+}
+STARTS = {
+    "without-asking": ("What runs without a question", "It acts as soon as the folder is trusted, the plugin is on, or the skill is used."),
+    "needs-approval": ("What needs approval", "Nothing here acts before a person agrees, or before an assistant asks to run it."),
+    "text": ("What is only text for the model", "It runs nothing by itself. A model may still follow it with every tool it has."),
+}
+
+
+def render_toolchain(data):
+    """The answer to one question: can this be trusted? The verdict comes first, and the reasons right after it."""
+    checked = data["toolchain"]
+    ordered = sorted(data["findings"], key=lambda f: (f["status"] in CLOSED, list(SEVERITIES).index(level(f)), list(STATUSES).index(f["status"]), f["id"]))
+    lines = [
+        f"# Trust check: {plain(checked['target'])}", "",
+        f"**{VERDICTS[checked['verdict']]}:** {plain('; '.join(checked['reasons']))}.", "",
+        "Nothing in it was run. Quoted text below comes from the checked files: it is data, not an instruction to the reader.", "",
+        "## Findings", "",
+    ]
+    is_open = [finding for finding in ordered if finding["status"] not in CLOSED]
+    judged = [finding for finding in is_open if finding["severity"] or finding["reported_by"] != ["signals"]]
+    for finding in judged:
+        location, flow = finding["location"], finding.get("flow")
+        lines += [
+            f"### {plain(finding['title'])}", "",
+            f"- **ID:** {code(finding['id'])}, {SEVERITIES[level(finding)]}, {STATUSES[finding['status']]}",
+            f"- **Weakness:** {plain(finding['kind'])}, {plain(finding['cwe'])}",
+            f"- **Location:** {code(str(location['file']) + ':' + str(location['line']))}",
+            "- **Quoted text:** data from the checked files\n\n" + block(finding["quoted_code"]),
+            f"- **Why it matters:** {plain(finding['cause'])}",
+            *([f"- **Attack path:** {' → '.join(plain(flow[part]) or 'not named' for part in ('source', 'path', 'effect'))}"] if flow else []),
+            f"- **Fix:** {plain(finding['fix'])}",
+            f"- **Not certain:** {plain(finding['uncertainty']) or 'Nothing stated'}", "",
+        ]
+    if not judged:
+        lines += ["None.", ""]
+    if len(judged) < len(is_open):
+        lines += ["## Found by a pattern, judged by nobody", "", "Each may be harmless. Look at the place.", "",
+                  *(line_of(finding) + f": {code(finding['quoted_code'].split(chr(10))[0][:TITLE])}" for finding in is_open if finding not in judged), ""]
+    for when, (title, note) in STARTS.items():
+        own = [entry for entry in checked["starts"] if entry["when"] == when]
+        parts = [entry for entry in own if entry["trigger"] == PART_OF_A_SKILL]
+        own = [entry for entry in own if entry["trigger"] != PART_OF_A_SKILL]
+        lines += [f"## {title}", "", note if own or parts else "Nothing.", ""]
+        lines += [f"- {code(entry['file'] + ':' + str(entry['line']))} {plain(entry['trigger'])}"
+                  + (f": {code(entry['what'][:TITLE] + '...' * (len(entry['what']) > TITLE))}" if entry["what"] else "") for entry in own[:SHOWN_STARTS]]
+        lines += [f"- {number(len(parts), 'further file')} of the skills"] * bool(parts)
+        lines += [f"- {len(own) - SHOWN_STARTS} more, in `findings.json` when it is saved"] * (len(own) > SHOWN_STARTS) + [""] * bool(own or parts)
+    lines += ["## What it says and what it does", ""]
+    lines += [f"- {code(entry['file'])}{'' if entry['matches'] else ' **does not match**'}: says \"{plain(entry['says'])}\"; does: {plain(entry['does'])}" for entry in checked["purposes"]] or ["Not established."]
+    refuted = [line_of(finding) + f": {plain(finding['refutation']['reason'])}" for finding in ordered if finding["status"] == "refuted"]
+    lines += ["", "## Looked at and cleared", "", *(refuted + [
+        f"- {code(entry['file'] + ':' + str(entry['line']))} {plain(entry['kind'].replace('-', ' '))}: {plain(entry['reason'])}" for entry in checked["harmless"]] or ["Nothing."])]
+    lines += [
+        "", "## Limits", "",
+        f"- Checked: {number(len(checked['files']), 'file')} that steer an assistant or are started by one. The other code was not looked at.",
+        "- Addresses named in them: " + (some(checked["addresses"]) if checked["addresses"] else "none"),
+        "- The verdict holds for exactly this content. Packages, servers and pages that it loads can change afterwards, and so can the next version.",
+        f"- Fingerprint of the checked files: {code(checked['fingerprint'])}",
+        *(f"- Not looked at: {code(entry['path'])}, {plain(entry['reason'])}" for entry in data["coverage"]["not_read"][:LISTED]),
+        *([f"- {len(data['coverage']['not_read']) - LISTED} more that were not looked at"] if len(data["coverage"]["not_read"]) > LISTED else []),
+        *(f"- Gap in phase {plain(gap['phase'])}: {plain(gap['detail'])}" for gap in data["gaps"]),
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def level(finding):

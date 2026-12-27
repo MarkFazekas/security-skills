@@ -1,6 +1,6 @@
 // Findings about AI features: how untrusted text gets to its effect, and what counts as a control.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { claims, finders, quadraticRegex, rules } from './answers.mjs'
@@ -70,6 +70,8 @@ test('the two AI finders work on different questions, and the references they ar
   const task = prompt => prompt.split('\n').filter(line => !line.includes('/shares/')).join('\n').split('Another agent made this map')[0]
   assert.notEqual(task(prompts['ai-1']), task(prompts['ai-2']))
   assert.notEqual(task(prompts['ai-2']), task(prompts['authorization-2']).replace('authorization', 'ai'))
+  // The risks of AI-generated code belong to every perspective.
+  for (const prompt of Object.values(prompts)) assert.ok(existsSync(prompt.match(/\/\S*\/ai-generated-code\.md/)[0]))
   const [hub] = prompts['ai-1'].match(/\/\S*\/perspectives\/ai\.md/)
   const topics = [...readFileSync(hub, 'utf8').matchAll(/\]\(([^)#]+\.md)\)/g)].map(match => match[1])
   assert.ok(topics.length >= 4)

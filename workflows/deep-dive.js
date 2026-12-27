@@ -269,6 +269,7 @@ function finderPrompt(finder) {
   return `Search the repo at ${input.repo} from the perspective "${finder.perspective}": ${PERSPECTIVES[finder.perspective]}.
 
 First read the guidance for your perspective: ${input.references_dir}/perspectives/${finder.perspective}.md
+Then read ${input.references_dir}/ai-generated-code.md: its patterns occur in every perspective. Report those that belong to yours.
 ${shareNote(finder)}
 ${approachOf(finder)}
 The search is independent of earlier assessments. Apart from your own share: ${EARLIER}${shown}${excludedNote()}${finder.perspective === 'secrets' ? dataTypesNote() : ''}`

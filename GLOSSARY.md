@@ -18,6 +18,14 @@ _Avoid_: Vibe-coding risk
 A weakness in the files that steer a developer's AI assistant, such as skills, hooks, MCP configuration and instruction files.
 _Avoid_: Agent config issue, prompt file risk
 
+**Trust check**:
+The look at files that steer an AI assistant before anyone uses them; it ends in a verdict that code derives from the findings.
+_Avoid_: Toolchain scan, safety score
+
+**Signal**:
+A place in such a file that a pattern found suspicious, which an agent has to judge.
+_Avoid_: Finding, alert, hit
+
 ### Measurement
 
 **Eval set**:

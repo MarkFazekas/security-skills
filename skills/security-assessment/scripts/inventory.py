@@ -75,8 +75,9 @@ FILE_KINDS = [(kind, re.compile(rf"(?:^|/)(?:{pattern})\Z")) for kind, pattern i
      r"|composer\.json|composer\.lock|pom\.xml|[^/]+\.gradle(?:\.kts)?|[^/]+\.(?:cs|fs|vb)proj"
      r"|packages\.config|packages\.lock\.json|directory\.packages\.props|mix\.exs|mix\.lock|package\.swift"),
     ("skill", r"skill\.md|\.claude/commands/.+\.md|\.claude-plugin/[^/]+\.json"),
-    ("hook", r"\.claude/settings(?:\.[^/]+)?\.json|hooks\.json|\.claude/hooks/.+|\.husky/[^/_][^/]*"),
-    ("mcp-config", r"\.?mcp\.json|claude_desktop_config\.json"),
+    ("hook", r"\.claude/settings(?:\.[^/]+)?\.json|hooks\.json|\.(?:claude|cursor|codex|gemini)/hooks/.+|\.github/hooks/[^/]+\.json|\.husky/[^/_][^/]*"
+             r"|monitors/monitors\.json|\.vscode/tasks\.json"),
+    ("mcp-config", r"\.?mcp\.json|claude_desktop_config\.json|\.gemini/settings\.json|\.codex/config\.toml|\.lsp\.json"),
     # What an application tells its model, as far as it lies in files of its own.
     ("prompt-file",
      r"(?<!\.github/)prompts?/.+\.(?:md|mdx|txt|j2|jinja2?|ya?ml|json|toml|xml|hbs|mustache|liquid)|[^/]+\.(?:prompt|prompty)"

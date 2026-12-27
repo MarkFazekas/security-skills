@@ -123,6 +123,38 @@ export async function assess(t, { repo = null, sample, files, agents, options = 
   }
 }
 
+/**
+ * Checks files that steer an AI assistant, from the look at them to the verdict. `target` is a path in the
+ * repo made from `files`, `agents` works as in assess(), and a reviewer's answer gets { files, signals,
+ * starts } of its list as `seen`. `workflow: false` leaves the agents out.
+ */
+export async function trustCheck(t, { files, target = '', cwd, agents = {}, workflow = true, save = false }) {
+  const repo = makeRepo(t, { files })
+  cwd ??= makeRepo(t, {})
+  const looked = JSON.parse(await quickScript('toolchain.py', ['look', join(repo, target)], { cwd }))
+  const calls = []
+  const mistakes = []
+  const options = []
+  const seen = readJson(join(looked.work_folder, 'seen.json'))
+  const copies = Object.fromEntries(seen.files.map(({ path, copy }) => [path, readFileSync(join(looked.work_folder, copy), 'utf8')]))
+  if (workflow && looked.arguments) {
+    const result = await runWorkflow('toolchain', looked.arguments, fakeAgent(agents, null, calls, mistakes))
+    if (mistakes.length) throw mistakes[0]
+    const resultFile = join(makeRepo(t, {}), 'output.json')
+    writeFileSync(resultFile, JSON.stringify({ result }))
+    options.push(resultFile)
+  }
+  const folder = join(makeRepo(t, {}), 'saved')
+  if (save) options.push('--save', folder)
+  const report = await quickScript('toolchain.py', ['finish', looked.work_folder, ...options], { cwd })
+  return { repo, cwd, looked, seen, copies, calls, report, folder, findings: save ? readJson(join(folder, 'findings.json')) : null }
+}
+
+function seenIn(prompt) {
+  const path = prompt.match(/\/\S*\/reviewer-\d+\.json/)?.[0]
+  return path ? readJson(path) : null
+}
+
 function fakeAgent(answers, inventory, calls, mistakes) {
   return async (prompt, opts = {}) => {
     const [plugin, name] = (opts.agentType ?? '').split(':')
@@ -135,7 +167,7 @@ function fakeAgent(answers, inventory, calls, mistakes) {
     calls.push({ agent: name, label: opts.label, prompt })
     let answer = answers[name]
     try {
-      if (typeof answer === 'function') answer = await answer({ prompt, label: opts.label, inventory, share: shareIn(prompt), known: knownIn(prompt), call })
+      if (typeof answer === 'function') answer = await answer({ prompt, label: opts.label, inventory, share: shareIn(prompt), known: knownIn(prompt), seen: seenIn(prompt), call })
     } catch (error) {
       // The workflow carries on after a failed agent, so a failed check in an answer would go unnoticed.
       if (error instanceof AssertionError || error instanceof TypeError) mistakes.push(error)

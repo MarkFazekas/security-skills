@@ -2,7 +2,7 @@
 
 Organization-independent security skills for Claude Code, packaged as one plugin.
 
-Status: early. The `security-assessment` skill runs a `deep-dive`: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. See [docs/brief.md](docs/brief.md) for the agreed scope.
+Status: early. The `security-assessment` skill has two modes. `toolchain` tells whether a repo, skill, plugin, hook or MCP configuration can be trusted [before you use it](#before-you-trust-something). A `deep-dive` looks at a whole application: it asks for your approval, lists the security-relevant code of the whole repo, maps the application, searches it from seven perspectives, tries to refute every finding, searches again what was left unchecked, rechecks the open findings of earlier assessments, rates the severity of the rest and groups those that one change fixes. The AI perspective is the deepest: prompt injection, retrieval and memory, agent tools, MCP servers, and limits on model use, each with a reference of its own. A defence that exists only in a prompt never counts. See [docs/brief.md](docs/brief.md) for the agreed scope.
 
 ## Install
 
@@ -46,6 +46,18 @@ A repo can change the neutral defaults in `.security/profile.json`: fix deadline
 ```
 
 The report lists everything the profile caused. Findings covered by a decision keep their severity and move to their own section, with the decision quoted. See [the format](docs/formats.md#organization-profile-version-1).
+
+### Before you trust something
+
+```
+/security-assessment Can I trust ~/downloads/some-skill?
+```
+
+Start Claude Code in **another folder** and pass the path. When you open Claude Code inside an unknown repo and trust the folder, its hooks, settings and MCP servers can already act; `claude -p` there does not even ask.
+
+The target can be a repo, a single skill, a plugin, a hook script or an MCP configuration, also of Cursor, Copilot, VS Code, Codex or Gemini CLI where their files are documented. Nothing in it is run, and no assistant opens its files: a script makes neutral copies, and two to four agents read those. You get a verdict with reasons, and apart from each other what runs without a question, what needs approval, and what is only text for the model. Invisible characters, encoded text, unpinned packages and wide permissions are found by code. Files are written only when you ask for them.
+
+It does not look at the other code of the repo, and "nothing found" is no proof. The verdict holds for the content that was checked, not for the next version. See [the rules](docs/formats.md#toolchain-check-version-1).
 
 ### External scanners
 
@@ -106,7 +118,7 @@ const run = await assess(t, {
 })
 ```
 
-`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
+`tests/programs.mjs` installs stand-ins for scanners and `gh` that print recorded output; without them, a test sees no installed program but Git. `tests/probing.mjs` runs real probes; a test of what is cut off is skipped where the machine cannot do that. `trustCheck()` in the harness does the same for the toolchain mode; its hostile samples stand in strings, name only `example.com` or `.invalid`, and are written to temporary folders, so that opening this repo activates nothing. `tests/history.mjs` helps with a second assessment of the same repo: pass `repo` of the first run to `assess()`.
 
 Code in `tests/samples` is deliberately vulnerable. Only the tests of probes run it, on a copy with limits.
 
