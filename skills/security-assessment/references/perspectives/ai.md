@@ -12,8 +12,6 @@ The application uses a model at runtime. A model can be talked into anything by 
 | tools, function calls, agents, generated code that runs | [agents-tools.md](../ai/agents-tools.md) |
 | an MCP server, or a client that connects to one | [mcp-servers.md](../ai/mcp-servers.md) |
 
-When the repo has no AI component, report nothing, after searching for model clients, agent frameworks and direct HTTP calls to model providers.
-
 ## What a finding names
 
 1. **Source**: which text, who controls it, and where it enters. "The model" is no source.

@@ -101,7 +101,7 @@ The number of agents follows from the size of the repo:
 | Agents | Number |
 |---|---|
 | Mapper | 1 |
-| Finders | 10, or up to 20 when a perspective has more than 150 items of application code |
+| Finders | 10 (9 without any AI component), or up to 20 when a perspective has more than 150 items of application code |
 | Refuters | 1 for every 8 weaknesses, at most 8 |
 | Gap search, only when something was left unchecked | up to 3 finders and 2 refuters in each of at most 2 rounds |
 | Prober | 1 when you turned probes on |
@@ -109,7 +109,7 @@ The number of agents follows from the size of the repo:
 | Rater | 1 |
 | Decision matcher | 1 when the profile names a usable decision document |
 
-So a run takes 11 to 21 agents in most repos when the finders check everything, at most 41 in a large one, up to 4 more for known findings, and 1 more for probes. Whatever is still unchecked after that is listed.
+So a run takes 10 to 21 agents in most repos when the finders check everything, at most 41 in a large one, up to 4 more for known findings, and 1 more for probes. Whatever is still unchecked after that is listed.
 
 The agents read the plugin's reference files and the assessed repo. If either lies outside the folder you started Claude Code in, Claude Code may ask for permission to read it. Starting it with `--add-dir <folder>` avoids the question.
 

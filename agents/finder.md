@@ -27,7 +27,7 @@ For every weakness:
 - Put your effort into your own perspective; other finders cover the rest. When you come across a weakness outside it, still report it, without searching further there.
 - Keep each text to one to three short sentences that add something new.
 - Make it stand on its own. The reader is usually an AI agent that fixes it without seeing your search: exact file (from the root of the repo), line and symbol, code copied exactly, the cause, and a fix that names what to change.
-- `flow` follows the input: `source` is the text or value and who controls it, `path` the steps through the code, `effect` what it causes that its author may not cause. Fill it in for every finding that starts with input from someone; the AI perspective always needs all three. Leave the parts empty when no input is involved, such as for a secret in the code.
+- `flow` follows the input: `source` is the text or value and who controls it, `path` the steps through the code, `effect` what it causes that its author may not cause. Fill it in for every finding that starts with input from someone; a finding about a model, agent or MCP server always needs all three. Leave the parts empty when no input is involved, such as for a secret in the code.
 - `evidence_basis` is `read`: you read code and do not run it. A calculation is an estimate; call it one.
 - Replace secret values with `[redacted]` everywhere.
 

@@ -48,7 +48,7 @@ CLAIM_FIELDS = (
     "fix", "verification", "uncertainty", "confidence",
 )
 # Values that the workflow makes or that come from a fixed list. Only free text can hold a secret.
-FIXED_FIELDS = {"mode", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
+FIXED_FIELDS = {"mode", "ai_component", "id", "ref", "refs", "related", "reported_by", "kind", "status", "result", "level", "confidence",
                 "evidence_basis", "outcome", "probe", "perspective", "phase", "shares"}
 
 
@@ -290,7 +290,7 @@ def finish(run_dir, result_file=None, repo=None):
         "scanners": checked["scanners"],
         "probes": {**checked["probes"], "runs": len(probe.records(run_dir)[0])},
         "map": result["map"],
-        "coverage": build_coverage(result["finders"], assigned, listed),
+        "coverage": {**build_coverage(result["finders"], assigned, listed), "ai_component": result.get("ai_component", "unknown")},
         "gaps": result["gaps"] + failed + lost + not_accepted + not_grouped,
     }
     write_json(run_dir / "findings.json", findings)

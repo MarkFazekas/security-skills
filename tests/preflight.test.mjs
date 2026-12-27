@@ -26,19 +26,19 @@ test('preflight shows size, scanners and output, and changes nothing', async t =
   assert.deepEqual(readdirSync(repo), before)
   assert.equal(existsSync(join(seen.output.outside)), false)
   assert.equal(seen.visibility.status, 'no-remote')
-  assert.deepEqual([seen.size.finders, seen.size.agents_at_least, seen.size.agents_at_most], [10, 11, 30])
+  assert.deepEqual([seen.size.finders, seen.size.agents_at_least, seen.size.agents_at_most], [9, 10, 29])
   const run = await assess(t, { repo, agents: { finder: reports(quadraticRegex), refuter: rules('likely') } })
   assert.ok(run.calls.length >= seen.size.agents_at_least && run.calls.length <= seen.size.agents_at_most)
 })
 
 test('nothing starts without an approval that covers the number of agents', async t => {
   const repo = makeRepo(t, { sample })
-  await assert.rejects(call('prepare', repo), /30 agents.*nobody approved/)
-  await assert.rejects(call('prepare', repo, ['--approved-agents', '29']), /only 29 were approved/)
+  await assert.rejects(call('prepare', repo), /29 agents.*nobody approved/)
+  await assert.rejects(call('prepare', repo, ['--approved-agents', '28']), /only 28 were approved/)
   assert.equal(existsSync(join(repo, 'docs')), false)
-  const args = await call('prepare', repo, ['--approved-agents', '30'])
+  const args = await call('prepare', repo, ['--approved-agents', '29'])
   const never = () => { throw new Error('an agent was started') }
-  for (const approved_agents of [undefined, 29]) {
+  for (const approved_agents of [undefined, 28]) {
     await assert.rejects(runWorkflow('deep-dive', { ...args, approved_agents }, never), /nobody approved/)
   }
 })

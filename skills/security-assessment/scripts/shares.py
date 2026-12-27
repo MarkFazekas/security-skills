@@ -37,8 +37,10 @@ def divide(items):
         work[perspective] = ([i for i in own if not i["test_code"] and "lead" not in i],
                              [i for i in own if not i["test_code"] and "lead" in i], [i for i in own if i["test_code"]])
 
+    # Without any AI item there is nothing for two finders to look at. One confirms that none was missed.
+    uses_ai = any("ai" in item["perspectives"] for item in items if "lead" not in item)
     parts = {(number, perspective): 1
-             for number in (1, 2) for perspective, passes in PASSES.items() if number <= passes}
+             for number in (1, 2) for perspective, passes in PASSES.items() if number <= passes and (number == 1 or perspective != "ai" or uses_ai)}
 
     def left(slot):
         return len(work[slot[1]][0]) - parts[slot] * SHARE

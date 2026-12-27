@@ -23,7 +23,7 @@ test('when everything is checked, there is no further round', async t => {
   const run = await assess(t, { sample, agents: { finder: reports(quadraticRegex), refuter: rules('likely') } })
   assert.deepEqual(labels(run, 'finder'), [])
   assert.equal(run.findings.coverage.gap_rounds, 0)
-  assert.equal(run.calls.length, 10 + 3)
+  assert.equal(run.calls.length, 9 + 3)
   assert.match(run.report, /Further rounds .*: 0$/m)
 })
 

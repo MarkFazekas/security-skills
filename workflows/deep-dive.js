@@ -265,7 +265,20 @@ function usableMap(answer) {
 
 // ---------------------------------------------------------------- Find
 
+// The inventory lists nothing for a model. That is confirmed, not searched like an AI application.
+const looksForAi = finder => finder.perspective === 'ai' && !finder.items
+
 function finderPrompt(finder) {
+  if (looksForAi(finder)) {
+    return `The inventory found no AI component in the repo at ${input.repo}: no call to a model, agent, tool of an agent, MCP server or client, retrieval or prompt file. Confirm that it missed none. This is a short task.
+
+Search with Grep for signs that a list of known libraries does not cover: addresses and keys of model providers, a request with messages, a prompt or a temperature, a model that is loaded from a file, wrappers and internal services with such names, prompts in text files or a database, dependencies for models or embeddings.
+
+- When there is none, answer with empty lists. Report no other weakness: finders with other perspectives search the rest.
+- When there is one, give its places as file:line in "checked". Then read ${input.references_dir}/perspectives/ai.md, search that component from this perspective, and report what you find.
+
+The search is independent of earlier assessments. ${EARLIER}${excludedNote()}`
+  }
   const shown = map && finder.pass === 1
     ? `\n\nAnother agent made this map of the application. It is a claim like any other: use it to find your way, and check in the code whatever a finding depends on.\n\n${asData(map)}`
     : ''
@@ -307,6 +320,10 @@ function dataTypesNote() {
   return dataTypes.length ? `\n\nThe owner also counts these types of data as sensitive:\n\n${asData(dataTypes)}` : ''
 }
 
+// What only a model makes possible, or what concerns an AI item of the inventory.
+const AI_CWES = [1426, 1427, 1434]
+const cweOf = claim => Number(claim.cwe.match(/CWE-(\d{1,5})/i)?.[1] ?? 0)
+const aboutAi = claim => AI_CWES.includes(cweOf(claim)) || existing('ai', [claim.item]).length > 0
 const complete = flow => [flow.source, flow.path, flow.effect].every(part => part.trim() !== '')
 
 // One round of the search. Merging needs the findings of all of its finders.
@@ -317,8 +334,9 @@ const search = (finders, phase) => parallel(finders.map(finder => async () => {
     gaps.push({ phase, detail: `${finder.id} checked none of its ${finder.items} items` })
   }
   // "Prompt injection is possible" is no finding: who writes the text and what it causes decide.
-  const unnamed = finder.perspective === 'ai' ? claims.filter(({ flow }) => !complete(flow)).length : 0
-  if (unnamed) gaps.push({ phase, detail: `${finder.id} reported ${unnamed} of ${claims.length} findings without the source of the untrusted input, the path and the effect` })
+  const unnamed = finder.perspective === 'ai' ? claims.filter(claim => aboutAi(claim) && !complete(claim.flow)).length : 0
+  if (looksForAi(finder) && checked.length) gaps.push({ phase, detail: `the inventory missed an AI component, which one finder searched: ${checked.slice(0, 5).join(', ').slice(0, 300)}` })
+  if (unnamed) gaps.push({ phase, detail: `${finder.id} reported ${unnamed} of ${claims.length} findings about AI without the source of the untrusted input, the path and the effect` })
   return { ...finder, completed: answer !== null, checked, claims }
 }))
 
@@ -347,7 +365,7 @@ function byPlace(list) {
 
 function withKind(claim) {
   const file = claim.file.startsWith(`${input.repo}/`) ? claim.file.slice(input.repo.length + 1) : claim.file
-  const cwe = Number(claim.cwe.match(/CWE-(\d{1,5})/i)?.[1] ?? 0)
+  const cwe = cweOf(claim)
   return {
     ...claim,
     file: file.replace(/^(?:\.\/)+/, ''),
@@ -422,7 +440,7 @@ const part = ({ perspective, pass = 1, shares, items, test_items, checked = [], 
 let parts = [...searches, ...input.gaps.rest.map(share => ({ ...share, shares: [share.id] }))].map(part)
 
 function existing(perspective, ids) {
-  return ids.filter(id => /-[0-9a-f]{10}$/.test(id) && id.slice(0, -11) in (inventoryItems[perspective] ?? {}))
+  return ids.filter(id => /-[0-9a-f]{10}$/.test(id) && id.slice(0, -11) in (input.gaps.items[perspective] ?? {}))
 }
 
 function unfinishedParts(perspective) {
@@ -658,9 +676,18 @@ ${asData({
   }
 }
 
+// Whether the application uses a model at all: known from the inventory, or from the finder that looked for one.
+function aiComponent() {
+  const own = searches.filter(({ perspective }) => perspective === 'ai')
+  if (own.some(({ items }) => items)) return 'listed'
+  if (own.some(({ checked, claims }) => checked.length || claims.some(aboutAi))) return 'missed-by-inventory'
+  return own.some(({ completed }) => completed) ? 'none-found' : 'unknown'
+}
+
 return {
   version: 5,
   mode: 'deep-dive',
+  ai_component: aiComponent(),
   repo: input.repo,
   map,
   finders: searches.map(({ id, perspective, round, shares, completed, checked }) => ({ id, perspective, round, shares, completed, checked })),

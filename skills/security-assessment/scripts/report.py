@@ -440,6 +440,9 @@ def limits(data):
     for perspective, counts in coverage["by_perspective"].items():
         finders, failed = len(counts["finders"]), len(counts["failed"])
         items = f"{counts['checked']} of {counts['items']} items checked" if counts["items"] else "no inventory items, searched freely"
+        if perspective == "ai" and not counts["items"]:
+            items = {"none-found": "no AI component was found, neither by the inventory nor by the finder that looked for one",
+                     "missed-by-inventory": "the inventory listed no AI component, but a finder found one and searched it"}.get(coverage.get("ai_component"), items)
         lines.append(f"- {plain(perspective)}: " + (
             "NOT SEARCHED, every finder failed" if failed == finders
             else items + f", {finders} finder{'s' * (finders != 1)}" + (f", {failed} failed" if failed else "")))

@@ -129,7 +129,7 @@ test('what the inventory did not read is in the report', async t => {
 })
 
 test('ten finders search from seven perspectives, after the map and without seeing each other', async t => {
-  const run = await assess(t, { sample, agents: { finder: reports() } })
+  const run = await assess(t, { sample, files: { 'prompts/system.md': 'Be kind.\n' }, agents: { finder: reports() } })
   const searches = run.calls.filter(call => call.agent === 'finder')
   assert.deepEqual(searches.map(call => call.label).sort(), [
     'ai-1', 'ai-2', 'authorization-1', 'authorization-2', 'business-logic-1', 'injection-1',
@@ -156,7 +156,7 @@ test('without a usable map every finder still searches its full share', async t 
   })) {
     await t.test(name, async t => {
       const run = await assess(t, { sample, agents: { mapper, finder: reports(quadraticRegex), refuter: rules('likely') } })
-      assert.equal(run.calls.filter(call => call.agent === 'finder').length, 10)
+      assert.equal(run.calls.filter(call => call.agent === 'finder').length, 9)
       assert.equal(run.findings.coverage.checked, 4)
       assert.equal(run.findings.findings.length, 1)
       assert.ok(run.findings.gaps.some(gap => gap.phase === 'Map'))
@@ -178,7 +178,7 @@ test('a failed finder leaves the findings of the others, and its items unchecked
     ...Object.fromEntries(['injection', 'secrets', 'ai'].flatMap(name => [1, 2].map(round => [`${name}-gap-${round}`, null]))),
   }
   const others = finders({ 'resource-exhaustion-2': [quadraticRegex] })
-  const run = await assess(t, { sample, agents: {
+  const run = await assess(t, { sample, files: { 'prompts/system.md': 'Be kind.\n' }, agents: {
     finder: request => request.label in broken ? broken[request.label] : others(request), refuter: rules('likely'),
   } })
   assert.equal(run.findings.findings.length, 1)
@@ -203,12 +203,12 @@ test('a large share is divided between finders, and what the limit cuts is unche
   assert.deepEqual([size.agents_at_least, size.agents_at_most], [27, 40])
   assert.equal(run.calls.length, size.agents_at_least)
   const { coverage } = run.findings
-  assert.deepEqual([coverage.items, coverage.unchecked.length, size.checks_not_assigned], [4000, 1300, 2200])
+  assert.deepEqual([coverage.items, coverage.unchecked.length, size.checks_not_assigned], [4000, 1150, 2050])
   assert.ok(coverage.unchecked.every(item => !item.assigned))
   const [line] = run.report.match(/^- regex .*$/m)
-  assert.match(line, /1300 of 4000/)
+  assert.match(line, /1150 of 4000/)
   assert.match(line, /`pkg\d+` \d+.*and \d+ more/)
-  assert.match(run.report, /given to no finder.*: 1300, of which 0 in test/)
+  assert.match(run.report, /given to no finder.*: 1150, of which 0 in test/)
   assert.ok(run.report.length < 6000)
 })
 
@@ -216,7 +216,7 @@ test('test code comes last, adds no finder and is listed when there is no room f
   const run = await assess(t, { files: {
     'tests/test_a.py': regexes(400), 'app.py': regexes(200), 'web/form.spec.ts': 'eval(x)\n',
   }, agents: { finder: request => /-gap-/.test(request.label) ? null : reports()(request) } })
-  assert.equal(run.args.size.finders, 12)
+  assert.equal(run.args.size.finders, 11)
   const shares = readdirSync(join(run.runDir, 'shares')).filter(name => /^resource-exhaustion-\d/.test(name))
     .map(name => readJson(join(run.runDir, 'shares', name)).items)
   assert.equal(shares.length, 4)

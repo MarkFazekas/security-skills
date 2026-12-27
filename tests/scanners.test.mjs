@@ -174,6 +174,6 @@ test('text from a scanner is data: no secret, no foreign path, no markup, and a 
     }
   }
   // Leads fill free room. They add no finder, so the approved number still holds.
-  assert.equal(run.args.size.finders, 10)
+  assert.equal(run.args.size.finders, 9)
   assert.ok(run.calls.length <= run.args.size.agents_at_most)
 })
